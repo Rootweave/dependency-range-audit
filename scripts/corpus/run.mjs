@@ -1,11 +1,12 @@
 // Audits the declared dependencies of popular packages: the Requires-Dist of the top PyPI projects (latest release)
 // and the dependencies of popular npm packages (latest version). Prints statistics and writes all findings.
-// Usage: node run.mjs PYPI_COUNT NPM_COUNT OUT.json [CRATES_COUNT]
+// Usage: node run.mjs PYPI_COUNT NPM_COUNT OUT.json [CRATES_COUNT] [PACKAGIST_COUNT]
 import { writeFileSync } from 'node:fs'
 import semver from 'semver'
-import { auditDeclared, onlineSources, readRequirementList, readPackageJson, cratesIndexPath } from '../../dist/index.js'
+import { auditDeclared, onlineSources, readRequirementList, readPackageJson, readComposerJson, packagistVersions, cratesIndexPath } from '../../dist/index.js'
 
 const [pypiCount, npmCount, out, cratesCount] = [Number(process.argv[2]), Number(process.argv[3]), process.argv[4], Number(process.argv[5] ?? 0)]
+const packagistCount = Number(process.argv[6] ?? 0)
 const UA = { 'User-Agent': 'dependency-range-audit (https://github.com/Rootweave/dependency-range-audit)' }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const getJson = async (url) => {
@@ -82,6 +83,30 @@ if (cratesCount > 0) {
         const section = dep.kind === 'normal' ? 'dependencies' : `${dep.kind}-dependencies`
         declared.push({ ecosystem: 'crates.io', name: crate, range: dep.req, file: `crates:${name}@${latest.vers}`, section, line: 0, text: `${dep.name} = ${JSON.stringify(dep.req)}`, withRange: (x) => `${dep.name} = ${JSON.stringify(x)}` })
       }
+    } catch (error) { console.error(name, error.message) }
+  }
+}
+if (packagistCount > 0) {
+  // Packagist's most popular packages, and the require of each one's newest stable release.
+  const names = []
+  for (let page = 1; names.length < packagistCount; page++) {
+    const r = await getJson(`https://packagist.org/explore/popular.json?per_page=100&page=${page}`)
+    names.push(...r.packages.map((p) => p.name))
+  }
+  for (const name of names.slice(0, packagistCount)) {
+    try {
+      const data = await getJson(`https://repo.packagist.org/p2/${name}.json`)
+      const versions = []
+      let current = {}
+      for (const e of data.packages[name]) {
+        current = { ...current }
+        for (const [k, v] of Object.entries(e)) { if (v === '__unset') delete current[k]; else current[k] = v }
+        versions.push(current)
+      }
+      const latest = versions.find((v) => !/-(dev|alpha|beta|rc|RC)/i.test(v.version) && !/(alpha|beta|RC)\d*$/i.test(v.version))
+      if (latest === undefined) continue
+      const e = readComposerJson(JSON.stringify({ require: latest.require ?? {} }), `packagist:${name}@${latest.version}`)
+      declared.push(...e.declared); skipped.push(...e.skipped)
     } catch (error) { console.error(name, error.message) }
   }
 }

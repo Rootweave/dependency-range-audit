@@ -76,6 +76,7 @@ Supported: PyPI (`pyproject.toml`, pip requirements files), npm
   | PyPI | 2,436 | 666 | 624 | 42 |
   | npm | 1,252 | 124 | 110 | 14 |
   | crates.io | 1,295 | 166 | 137 | 29 |
+  | Packagist (after 0.1.0; `require` of 200 popular packages) | 354 | 25 | 25 | 0 |
 
   Every suggested rewrite was verified to admit exactly the intended
   versions; the run raised no errors. These numbers count advisories that
