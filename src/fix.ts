@@ -41,7 +41,7 @@ function candidates (content: string, file: string, finding: Finding): Edit[] {
     for (const [from, to] of [[JSON.stringify(range), JSON.stringify(next)], [`'${range}'`, `'${next}'`]] as const) {
       for (const at of occurrences(content, from)) edits.push({ start: at, end: at + from.length, replacement: to })
     }
-  } else if (base === 'package.json') {
+  } else if (base === 'package.json' || base === 'composer.json') {
     // The value of the declaration's key, written as JSON.stringify writes it.
     const [key, value] = Object.entries(JSON.parse(`{${text}}`) as Record<string, string>)[0] as [string, string]
     const [, newValue] = Object.entries(JSON.parse(`{${suggestion}}`) as Record<string, string>)[0] as [string, string]
@@ -97,7 +97,7 @@ function withoutBom (content: string): string {
 function parseDocument (content: string, file: string): unknown {
   const base = baseName(file)
   if (base === 'pyproject.toml' || base === 'Cargo.toml') return parseToml(withoutBom(content))
-  if (base === 'package.json') return JSON.parse(withoutBom(content))
+  if (base === 'package.json' || base === 'composer.json') return JSON.parse(withoutBom(content))
   return null
 }
 

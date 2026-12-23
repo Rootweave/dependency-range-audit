@@ -33,9 +33,9 @@ from the registry's published versions and the
 4. the rewritten range in the ecosystem's own syntax, with the smallest
    textual change, checked to admit exactly the intended versions.
 
-Supported so far: PyPI (`pyproject.toml`, pip requirements files), npm
-(`package.json`) and crates.io (`Cargo.toml`). Planned: Packagist and
-RubyGems.
+Supported: PyPI (`pyproject.toml`, pip requirements files), npm
+(`package.json`), crates.io (`Cargo.toml`) and, after 0.1.0, Packagist
+(`composer.json`). Planned: RubyGems.
 
 ## What is verified
 
@@ -50,12 +50,21 @@ RubyGems.
   [semver](https://crates.io/crates/semver) crate that Cargo uses): parsing
   and matching agree with semver 1.0.28 on 15,000 random requirements and
   122,640 version checks (`scripts/differential-cargo`).
+- Composer constraints (`src/composer`, a port of composer/semver's
+  `VersionParser::parseConstraints`): composer/semver's own 167 parser test
+  cases (110 compared by meaning on versions around their bounds, 39
+  expected failures, 18 named branches, which have no version order and are
+  rejected here; `test/composer`). Versions are compared with a port of
+  PHP's `version_compare` tested in
+  [@rootweave/vers-ranges](https://github.com/Rootweave/vers-ranges-js).
 - OSV evaluation: for every published version of 11 packages (Django,
   requests, Jinja2, PyYAML, urllib3, Pillow, lodash, minimist, axios,
   express, ws; 1,697 versions) and 8 crates (tokio, hyper, openssl, time,
   regex, smallvec, chrono, nix; 1,211 versions), the advisories found here
   and the ones osv.dev's API returns for the version are the same: 45,005
-  of 45,005 and 6,441 of 6,441 (version, advisory) pairs
+  of 45,005 and 6,441 of 6,441 (version, advisory) pairs; for 7 Packagist
+  packages (Guzzle, symfony/http-foundation, Twig, laravel/framework,
+  league/commonmark, PHPUnit, Monolog; 3,743 versions), 53,919 of 53,919
   (`scripts/compare-osv-api`, 2026-12-23).
 - A first run on real declarations (`scripts/corpus`, 2026-12-23): the
   `Requires-Dist` of the 300 most downloaded PyPI projects (2,436 ranges),
@@ -144,7 +153,9 @@ requirements.txt:3 [requirements] requests>=2.20
   nothing else matches; yanked releases only if nothing else matches),
   node-semver's `satisfies` for npm, the semver crate's `matches` for
   Cargo (yanked crates are not admitted, as Cargo does not pick them for a
-  new resolution).
+  new resolution), composer/semver's matching of normalized versions for
+  Packagist (stable releases only, Composer's default minimum-stability for
+  the consumers of a library).
 - The *smallest safe lower bound* is the smallest admitted version above
   every known-vulnerable admitted version, for all advisories together. If
   the newest admitted version is vulnerable, no lower bound helps; the

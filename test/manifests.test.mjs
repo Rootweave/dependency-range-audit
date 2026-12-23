@@ -110,3 +110,12 @@ test('review 2, L11: the requirement keeps its spacing before options', () => {
   const { declared } = readRequirementsTxt('pkg  >=1.0 --hash=sha256:abc\n', 'requirements.txt')
   assert.equal(declared[0].text, 'pkg  >=1.0')
 })
+
+test('composer.json and Packagist metadata', async () => {
+  const { readComposerJson, packagistVersions } = await import('../dist/index.js')
+  const { declared, skipped } = readComposerJson(JSON.stringify({ require: { php: '>=8.1', 'ext-json': '*', 'Vendor/Pkg': '^1.2', 'a/b': 'dev-main' }, 'require-dev': { 'c/d': '~2.0' } }, null, 2), 'composer.json')
+  assert.deepEqual(declared.map((d) => [d.section, d.name, d.range]), [['require', 'vendor/pkg', '^1.2'], ['require-dev', 'c/d', '~2.0']])
+  assert.equal(skipped.length, 3)
+  const minified = { minified: 'composer/2.0', packages: { 'v/p': [{ name: 'v/p', version: '2.0.0', require: { php: '>=8' } }, { version: '1.0.0', require: '__unset' }] } }
+  assert.deepEqual(packagistVersions(minified, 'v/p').map((v) => v.version), ['2.0.0', '1.0.0'])
+})

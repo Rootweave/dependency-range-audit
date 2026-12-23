@@ -3,6 +3,8 @@ import semver from 'semver'
 import { filterVersions, isPinned, namesPrerelease, parseSpecifiers, type Clause } from './pypi/specifier.js'
 import { compareParsed, compareVersions as comparePep440, isPrerelease, parseVersion } from './pypi/version.js'
 import { normalizeName as normalizePypiName } from './pypi/requirement.js'
+import { parseConstraints as parseComposer, parseStability, satisfiesNormalized, type ConstraintSet } from './composer/constraint.js'
+import { normalizeComposer, phpTrim, phpVersionCompare, stripV } from './composer/version.js'
 import { compareVersions as compareCargo, isValidVersion as isValidCargo, matches as cargoMatches, parseReq as parseCargoReq, parseVersion as parseCargoVersion, type Comparator as CargoComparator } from './cargo/semver.js'
 
 /** A published version as the registry lists it. */
@@ -18,7 +20,7 @@ export interface PublishedVersion {
 
 export interface Ecosystem {
   /** The OSV ecosystem name. */
-  osv: 'PyPI' | 'npm' | 'crates.io'
+  osv: 'PyPI' | 'npm' | 'crates.io' | 'Packagist'
   normalizeName: (name: string) => string
   isValid: (version: string) => boolean
   compare: (a: string, b: string) => number
@@ -316,4 +318,109 @@ export const cargo: Ecosystem = {
   raiseFloor: cargoRaiseFloor
 }
 
-export const ecosystems = { PyPI: pypi, npm, 'crates.io': cargo } as const
+// --- Packagist ---
+
+function composerNormalized (version: string): string | null {
+  try { return normalizeComposer(version) } catch { return null }
+}
+
+/** osv.dev's Packagist order: PHP's version_compare on the versions as written, without a leading "v". */
+const composerCompare = (a: string, b: string): number => phpVersionCompare(stripV(phpTrim(a)), stripV(phpTrim(b)))
+
+function composerAdmitted (range: string, published: PublishedVersion[]): string[] {
+  const constraints = parseComposer(range)
+  // Composer's default minimum-stability is "stable": a library's consumers get stable releases.
+  return sortAscending(packagist, published.map((p) => p.version).filter((v) => {
+    const n = composerNormalized(v)
+    return n !== null && parseStability(v) === 'stable' && satisfiesNormalized(constraints, n)
+  }))
+}
+
+/** Stable normalized versions around every bound of the constraints and the floor, and the published ones. */
+function composerProbe (sets: ConstraintSet[], floor: string, published: PublishedVersion[]): string[] {
+  const out = new Set<string>()
+  for (const p of published) {
+    const n = composerNormalized(p.version)
+    if (n !== null && parseStability(p.version) === 'stable') out.add(n)
+  }
+  const bases = [floor.replace(/-.*$/, '')]
+  for (const s of sets) for (const and of s) for (const c of and) if (c !== null) bases.push(c.version.replace(/-.*$/, ''))
+  for (const base of bases) {
+    const parts = base.split('.').map((x) => BigInt(/^\d+$/.test(x) ? x : '0'))
+    out.add(parts.join('.'))
+    for (let i = 0; i < parts.length; i++) {
+      for (const d of [-1n, 1n]) {
+        const q = [...parts]
+        q[i] = (q[i] as bigint) + d
+        if ((q[i] as bigint) < 0n) continue
+        for (let j = i + 1; j < q.length; j++) q[j] = 0n
+        out.add(q.join('.'))
+        out.add(q.join('.') + '-patch1')
+      }
+    }
+  }
+  return [...out]
+}
+
+function composerRaiseFloor (range: string, floor: string, published: PublishedVersion[]): string | null {
+  const floorNormalized = composerNormalized(floor)
+  if (floorNormalized === null || parseStability(floor) !== 'stable') return null
+  let original: ConstraintSet
+  try { original = parseComposer(range) } catch { return null }
+  const f = stripV(floor)
+  const atLeast = (n: string): boolean => phpVersionCompare(n, floorNormalized) >= 0
+  const parts = range.split(/(\s*\|\|?\s*)/)
+  const kept: string[] = []
+  for (let i = 0; i < parts.length; i += 2) {
+    const alt = (parts[i] as string).trim()
+    let altSet: ConstraintSet
+    try { altSet = parseComposer(alt) } catch { return null }
+    const probe = composerProbe([altSet], floorNormalized, published)
+    if (!probe.some((n) => atLeast(n) && satisfiesNormalized(altSet, n))) continue
+    const candidates = [alt]
+    if (alt.startsWith('^')) candidates.push(`^${f}`)
+    if (alt.startsWith('~')) candidates.push(`~${f}`, `^${f}`)
+    if (/^v?\d+(\.\d+)?(\.[xX*])+$/.test(alt) || /^v?\d+(\.\d+)?$/.test(alt)) candidates.push(`^${f}`, `~${f}`)
+    const hyphen = /^(\S+) +- +(\S+)$/.exec(alt)
+    if (hyphen !== null) candidates.push(`${f} - ${hyphen[2] as string}`)
+    const lower = /^(>=?)\s*v?[0-9][^\s,]*/.exec(alt)
+    if (lower !== null) candidates.push(`>=${f}` + alt.slice(lower[0].length))
+    candidates.push(`${alt} >=${f}`)
+    const found = candidates.find((c) => {
+      let cs: ConstraintSet
+      try { cs = parseComposer(c) } catch { return false }
+      return composerProbe([altSet, cs], floorNormalized, published).every((n) => satisfiesNormalized(cs, n) === (satisfiesNormalized(altSet, n) && atLeast(n)))
+    })
+    if (found === undefined) return null
+    kept.push(found)
+  }
+  if (kept.length === 0) return null
+  const candidate = kept.join(' || ')
+  try {
+    const expected = composerAdmitted(range, published).filter((v) => atLeast(composerNormalized(v) as string))
+    if (!sameList(composerAdmitted(candidate, published), expected)) return null
+  } catch {
+    return null
+  }
+  return candidate
+}
+
+export const packagist: Ecosystem = {
+  osv: 'Packagist',
+  normalizeName: (name) => name.toLowerCase(),
+  isValid: (v) => composerNormalized(v) !== null,
+  compare: composerCompare,
+  same: (a, b) => composerCompare(a, b) === 0,
+  isPrerelease: (v) => parseStability(v) !== 'stable',
+  isValidRange: (range) => {
+    try { parseComposer(range); return true } catch { return false }
+  },
+  series: (v) => {
+    const n = composerNormalized(v)
+    return n === null ? v : n.split('.').slice(0, 2).join('.')
+  },
+  admitted: composerAdmitted,
+  raiseFloor: composerRaiseFloor
+}
+
+export const ecosystems = { PyPI: pypi, npm, 'crates.io': cargo, Packagist: packagist } as const

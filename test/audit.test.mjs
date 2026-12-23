@@ -155,3 +155,18 @@ test('review 2: PyPI series pad the release; dominated series floors are dropped
     [record('A', 'PyPI', 'p', [{ introduced: '1.0.0' }, { fixed: '1.1.0' }]), record('B', 'PyPI', 'p', [{ introduced: '1.3.0' }, { fixed: '1.4.0' }])])
   assert.deepEqual(b.seriesFloors.map((s) => s.floor), ['1.1.0'])
 })
+
+test('Packagist: Composer constraints keep their form; only stable releases are admitted', async () => {
+  const { packagist } = await import('../dist/index.js')
+  const versions = pub('v1.0.0', 'v1.2.0', 'v1.2.5', 'v1.3.0-beta1', 'v1.3.0', 'v2.0.0', 'v2.1.0')
+  const records = [record('A', 'Packagist', 'v/p', [{ introduced: '0' }, { fixed: '1.2.5' }])]
+  const floor = (range) => auditRange(packagist, 'v/p', range, versions, records)
+  assert.deepEqual(floor('^1.0').admitted, ['v1.0.0', 'v1.2.0', 'v1.2.5', 'v1.3.0'])
+  assert.equal(floor('^1.0').rewritten, '^1.2.5')
+  assert.equal(floor('~1.2.0').rewritten, '~1.2.5')
+  assert.equal(floor('1.*').rewritten, '^1.2.5')
+  assert.equal(floor('>=1.0 <2.0').rewritten, '>=1.2.5 <2.0')
+  assert.equal(floor('1.0.0 - 1.3.0').rewritten, '1.2.5 - 1.3.0')
+  assert.equal(floor('^1.0 || ^2.0').rewritten, '^1.2.5 || ^2.0')
+  assert.equal(floor('~1.0').rewritten, '^1.2.5', '~1.0 is >=1.0 <2.0; ~1.2.5 would be <1.3')
+})

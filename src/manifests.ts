@@ -2,9 +2,10 @@
 import semver from 'semver'
 import { parse as parseToml } from 'smol-toml'
 import { parseRequirement } from './pypi/requirement.js'
+import { ecosystems } from './ecosystems.js'
 
 export interface Declared {
-  ecosystem: 'PyPI' | 'npm' | 'crates.io'
+  ecosystem: 'PyPI' | 'npm' | 'crates.io' | 'Packagist'
   /** The registry name. */
   name: string
   /** The range in the ecosystem's syntax ("" for any version). */
@@ -334,11 +335,51 @@ function cargoLineFinder (content: string): (section: string, key: string) => nu
   }
 }
 
+/** composer.json: require and require-dev; platform packages (php, ext-*, lib-*, composer-*) are skipped. */
+export function readComposerJson (content: string, file: string): ManifestEntries {
+  const out: ManifestEntries = { declared: [], skipped: [] }
+  const data = JSON.parse(content) as Record<string, unknown>
+  const lineOf = lineIndex(content)
+  for (const section of ['require', 'require-dev']) {
+    const deps = data[section]
+    if (typeof deps !== 'object' || deps === null || Array.isArray(deps)) continue
+    const sectionAt = content.search(new RegExp(`"${section}"\\s*:\\s*\\{`))
+    for (const [key, value] of Object.entries(deps as Record<string, unknown>)) {
+      const line = lineOf(content.indexOf(JSON.stringify(key), Math.max(sectionAt, 0)))
+      const text = `${JSON.stringify(key)}: ${JSON.stringify(value)}`
+      if (!key.includes('/')) {
+        out.skipped.push({ file, section, line, text, reason: 'a platform package (PHP, an extension or a library of the system)' })
+        continue
+      }
+      if (typeof value !== 'string') {
+        out.skipped.push({ file, section, line, text, reason: 'not a string' })
+        continue
+      }
+      if (!ecosystems.Packagist.isValidRange(value)) {
+        out.skipped.push({ file, section, line, text, reason: 'not a version constraint with a version order (a dev branch?)' })
+        continue
+      }
+      out.declared.push({
+        ecosystem: 'Packagist',
+        name: key.toLowerCase(),
+        range: value,
+        file,
+        section,
+        line,
+        text,
+        withRange: (r) => `${JSON.stringify(key)}: ${JSON.stringify(r)}`
+      })
+    }
+  }
+  return out
+}
+
 export function readManifest (content: string, file: string): ManifestEntries {
   const base = file.replace(/^.*[\\/]/, '')
   if (base === 'Cargo.toml') return readCargoToml(content, file)
+  if (base === 'composer.json') return readComposerJson(content, file)
   if (base === 'package.json') return readPackageJson(content, file)
   if (base === 'pyproject.toml') return readPyproject(content, file)
   if (/\.(txt|in)$/.test(base)) return readRequirementsTxt(content, file)
-  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml, Cargo.toml or a requirements .txt/.in file)`)
+  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml, Cargo.toml, composer.json or a requirements .txt/.in file)`)
 }

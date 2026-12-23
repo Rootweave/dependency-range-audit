@@ -66,3 +66,9 @@ test('Cargo.toml: string and table forms; the same range text elsewhere is not t
   assert.equal(r.content, '[package]\nname = "x"\n[package.metadata]\nnote = ">=1.0.0"\n[dependencies]\na = ">=2.0.0"\nb = { version = ">=2.0.0", features = ["x"] }\n')
   assert.equal(r.applied.length, 2)
 })
+
+test('composer.json', async () => {
+  const content = '{\n    "require": {\n        "php": ">=8.1",\n        "v/p": "^1.0 || ^2.0"\n    }\n}\n'
+  const r = await fix(content, 'composer.json')
+  assert.equal(r.content, '{\n    "require": {\n        "php": ">=8.1",\n        "v/p": "^2.0"\n    }\n}\n')
+})

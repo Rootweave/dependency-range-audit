@@ -7,7 +7,7 @@ export interface Sources {
   advisories: (ecosystem: Ecosystem, name: string) => Promise<OsvRecord[]>
 }
 
-export type Ecosystem = 'PyPI' | 'npm' | 'crates.io'
+export type Ecosystem = 'PyPI' | 'npm' | 'crates.io' | 'Packagist'
 
 export class SourceError extends Error {
   override name = 'SourceError'
@@ -92,6 +92,32 @@ export function npmVersions (data: unknown): PublishedVersion[] {
   }))
 }
 
+/**
+ * Packagist's metadata (repo.packagist.org/p2/VENDOR/NAME.json, tagged releases). Its "composer/2.0" minified form
+ * lists only the fields that change from one version to the next.
+ */
+export function packagistVersions (data: unknown, name: string): PublishedVersion[] {
+  if (!isObject(data) || !isObject(data.packages)) throw new SourceError('unexpected Packagist response')
+  const entries = data.packages[name] ?? Object.values(data.packages)[0]
+  if (!Array.isArray(entries)) throw new SourceError('unexpected Packagist response')
+  const out: PublishedVersion[] = []
+  let current: Record<string, unknown> = {}
+  for (const entry of entries) {
+    if (!isObject(entry)) continue
+    if (data.minified === 'composer/2.0') {
+      current = { ...current }
+      for (const [k, v] of Object.entries(entry)) {
+        if (v === '__unset') delete current[k]
+        else current[k] = v
+      }
+    } else {
+      current = entry
+    }
+    if (typeof current.version === 'string') out.push({ version: current.version })
+  }
+  return out
+}
+
 /** The crates.io sparse index: one JSON object per line, with `vers` and `yanked`. */
 export function cratesVersions (text: string): PublishedVersion[] {
   const out: PublishedVersion[] = []
@@ -118,6 +144,7 @@ export interface OnlineOptions {
   pypi?: string
   npmRegistry?: string
   cratesIndex?: string
+  packagist?: string
 }
 
 export function onlineSources (options: OnlineOptions = {}): Sources {
@@ -126,6 +153,7 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
   const pypi = options.pypi ?? 'https://pypi.org'
   const npmRegistry = options.npmRegistry ?? 'https://registry.npmjs.org'
   const cratesIndex = options.cratesIndex ?? 'https://index.crates.io'
+  const packagistRepo = options.packagist ?? 'https://repo.packagist.org'
   const versionCache = new Map<string, Promise<PublishedVersion[]>>()
   const advisoryCache = new Map<string, Promise<OsvRecord[]>>()
   return {
@@ -133,7 +161,9 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
       const key = `${ecosystem}\0${name}`
       let p = versionCache.get(key)
       if (p === undefined) {
-        p = ecosystem === 'crates.io'
+        p = ecosystem === 'Packagist'
+          ? getJson(fetchFn, `${packagistRepo}/p2/${name.toLowerCase().split('/').map(encodeURIComponent).join('/')}.json`, {}, null).then((d) => (d === null ? [] : packagistVersions(d, name.toLowerCase())))
+          : ecosystem === 'crates.io'
           ? getText(fetchFn, `${cratesIndex}/${cratesIndexPath(name).split('/').map(encodeURIComponent).join('/')}`).then((t) => (t === null ? [] : cratesVersions(t)))
           : ecosystem === 'PyPI'
           ? getJson(fetchFn, `${pypi}/pypi/${encodeURIComponent(name)}/json`, {}, null).then((d) => (d === null ? [] : pypiVersions(d)))
