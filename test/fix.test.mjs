@@ -84,3 +84,17 @@ test('MSBuild: the item, not a comment with the same text', async () => {
   const r = await fix(content, 'app.csproj')
   assert.equal(r.content, '<Project>\n  <!-- <PackageReference Include="pkg" Version="1.0.0" /> -->\n  <PackageReference Include="pkg" Version="2.0.0" />\n</Project>\n')
 })
+
+test('SARIF: one result per declaration with known-vulnerable versions, at its line', async () => {
+  const { toSarif } = await import('../dist/index.js')
+  const content = 'pkg>=1.0\nother>=2.0.0\n'
+  const { declared, skipped } = readManifest(content, 'requirements.txt')
+  const report = await auditDeclared(declared, skipped, sources)
+  const sarif = toSarif(report)
+  assert.equal(sarif.version, '2.1.0')
+  const results = sarif.runs[0].results
+  assert.equal(results.length, 1)
+  assert.equal(results[0].ruleId, 'admits-vulnerable-versions')
+  assert.deepEqual(results[0].locations[0].physicalLocation, { artifactLocation: { uri: 'requirements.txt' }, region: { startLine: 1 } })
+  assert.match(results[0].message.text, /pkg>=2\.0\.0/)
+})

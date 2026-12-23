@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `--sarif`: SARIF 2.1.0 output for code scanning (validated against the
+  OASIS schema).
 - Packagist: `composer.json` (require, require-dev), Composer constraints
   ported from composer/semver, Packagist metadata, rewrites and `--fix`;
   root-package stability (minimum-stability, @flags, named pre-releases).

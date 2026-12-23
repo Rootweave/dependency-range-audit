@@ -155,6 +155,16 @@ should fail the job (exit status 1) or only be reported:
 - run: npx --yes @rootweave/dependency-range-audit@0.1.0 --json > range-audit.json || [ $? -eq 1 ]
 ```
 
+With `--sarif` the result is SARIF 2.1.0, which GitHub code scanning shows
+as annotations on the manifest lines:
+
+```yaml
+- run: npx --yes @rootweave/dependency-range-audit@0.2.0 --sarif > range-audit.sarif || [ $? -eq 1 ]
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: range-audit.sarif
+```
+
 The tool sends package names (not versions or file contents) to the
 registries (pypi.org, registry.npmjs.org, index.crates.io) and to the OSV
 API (api.osv.dev); it needs network access.

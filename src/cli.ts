@@ -2,11 +2,12 @@
 // dependency-range-audit [--json] [MANIFEST ...]
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { applyFixes } from './fix.js'
+import { toSarif } from './sarif.js'
 import { readManifest, type Declared, type Skipped } from './manifests.js'
 import { auditDeclared, type Report } from './run.js'
 import { onlineSources } from './sources.js'
 
-const USAGE = `usage: dependency-range-audit [--json] [--fix] [MANIFEST ...]
+const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [MANIFEST ...]
 
 Audits the version ranges declared in package.json, pyproject.toml, pip
 requirements files, Cargo.toml, composer.json, Gemfile, *.gemspec and MSBuild
@@ -14,7 +15,8 @@ project files (*.csproj, Directory.Packages.props) against OSV advisories. Witho
 Exit status: 0 if no range admits a known-vulnerable version, 1 if one does,
 2 on errors. --fix writes the suggested ranges into the manifests: only
 verified rewrites, and only edits after which the re-read manifest differs in
-that one declaration and nothing else.`
+that one declaration and nothing else. --sarif prints SARIF 2.1.0 (for code
+scanning) instead of the report.`
 
 function summarize (versions: string[]): string {
   if (versions.length <= 6) return versions.join(', ')
@@ -58,10 +60,12 @@ function printText (report: Report): void {
 
 async function main (argv: string[]): Promise<number> {
   let json = false
+  let sarif = false
   let fix = false
   const files: string[] = []
   for (const arg of argv) {
     if (arg === '--json') json = true
+    else if (arg === '--sarif') sarif = true
     else if (arg === '--fix') fix = true
     else if (arg === '-h' || arg === '--help') { console.log(USAGE); return 0 } else if (arg.startsWith('-')) { console.error(`unknown option ${arg}\n${USAGE}`); return 2 } else files.push(arg)
   }
@@ -86,13 +90,14 @@ async function main (argv: string[]): Promise<number> {
     }
   }
   const report = await auditDeclared(declared, skipped, onlineSources())
-  if (json) console.log(JSON.stringify(report, null, 2))
+  if (sarif) console.log(JSON.stringify(toSarif(report), null, 2))
+  else if (json) console.log(JSON.stringify(report, null, 2))
   else printText(report)
   if (fix) {
     for (const [file, content] of contents) {
       const result = applyFixes(content, file, report.findings)
       if (result.applied.length > 0) writeFileSync(file, result.content)
-      const log = json ? console.error : console.log
+      const log = json || sarif ? console.error : console.log
       for (const f of result.applied) log(`fixed ${file}:${f.declared.line}: ${f.suggestion as string}`)
       for (const n of result.notApplied) log(`not fixed ${file}:${n.finding.declared.line}: ${n.reason}`)
     }
