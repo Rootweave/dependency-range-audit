@@ -73,13 +73,15 @@ Supported: PyPI (`pyproject.toml`, pip requirements files), npm
   (`scripts/compare-osv-api`, 2026-12-23).
 - A first run on real declarations (`scripts/corpus`, 2026-12-23): the
   `Requires-Dist` of the 300 most downloaded PyPI projects (2,436 ranges),
-  the dependencies of 300 widely installed npm packages (1,252 ranges) and
+  the dependencies of 300 widely installed npm packages (1,276 ranges; a
+  breadth-first crawl from 30 well-known packages, so the set varies between
+  runs) and
   of the 200 most downloaded crates (1,295 ranges):
 
   | | Ranges | Admit known-vulnerable versions | Fixed by a higher lower bound | No safe version in range |
   |---|---:|---:|---:|---:|
   | PyPI | 2,436 | 666 | 624 | 42 |
-  | npm | 1,252 | 124 | 110 | 14 |
+  | npm | 1,276 | 80 | 66 | 14 |
   | crates.io | 1,295 | 166 | 137 | 29 |
   | Packagist (after 0.1.0; `require` of 200 popular packages) | 354 | 25 | 25 | 0 |
   | RubyGems (after 0.1.0; runtime dependencies of 200 gems crawled from widely used ones) | 266 | 59 | 59 | 0 |
