@@ -98,3 +98,9 @@ test('SARIF: one result per declaration with known-vulnerable versions, at its l
   assert.deepEqual(results[0].locations[0].physicalLocation, { artifactLocation: { uri: 'requirements.txt' }, region: { startLine: 1 } })
   assert.match(results[0].message.text, /pkg>=2\.0\.0/)
 })
+
+test('pyproject.toml: Poetry constraints', async () => {
+  const content = '[tool.poetry.dependencies]\npython = "^3.10"\npkg = "^1.0"\nother = { version = ">=1.0", optional = true }\n'
+  const r = await fix(content, 'pyproject.toml')
+  assert.equal(r.content, '[tool.poetry.dependencies]\npython = "^3.10"\npkg = "^1.0"\nother = { version = ">=2.0.0", optional = true }\n')
+})

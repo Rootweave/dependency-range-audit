@@ -1,6 +1,6 @@
 // Audits the declared ranges of manifests with the given sources.
 import { auditRange, type RangeAudit } from './audit.js'
-import { ecosystems } from './ecosystems.js'
+import { ecosystems, poetry } from './ecosystems.js'
 import type { Declared, Skipped } from './manifests.js'
 import type { Sources } from './sources.js'
 
@@ -37,7 +37,7 @@ const plain = ({ withRange: _, ...rest }: Declared): Omit<Declared, 'withRange'>
 export async function auditDeclared (declared: Declared[], skipped: Skipped[], sources: Sources, concurrency = 8): Promise<Report> {
   const report: Report = { findings: [], skipped, errors: [] }
   const outcomes = await mapLimit(declared, concurrency, async (d) => {
-    const eco = ecosystems[d.ecosystem]
+    const eco = d.flavor === 'poetry' ? poetry : ecosystems[d.ecosystem]
     try {
       const [published, records] = await Promise.all([sources.versions(d.ecosystem, d.name), sources.advisories(d.ecosystem, d.name)])
       const audit = auditRange(eco, d.name, d.range, published, records, d.context)

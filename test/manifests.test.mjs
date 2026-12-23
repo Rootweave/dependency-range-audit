@@ -225,3 +225,17 @@ test('Pipfile', async () => {
   assert.equal(declared[2].withRange('~=4.2,>=4.2.20'), 'django = { version = "~=4.2,>=4.2.20", ... }')
   assert.equal(skipped.length, 1)
 })
+
+test('pyproject.toml: Poetry dependencies and groups', async () => {
+  const { declared, skipped } = readPyproject([
+    '[tool.poetry.dependencies]', 'python = "^3.10"', 'requests = "^2.20"', 'django = { version = ">=3.2,<5", extras = ["argon2"] }',
+    'mine = { path = "../mine" }', 'multi = [{ version = "1", python = "<3.8" }, { version = "2", python = ">=3.8" }]',
+    '[tool.poetry.group.dev.dependencies]', 'pytest = "^7.0 || ^8.0"'
+  ].join('\n'), 'pyproject.toml')
+  assert.deepEqual(declared.map((d) => [d.section, d.name, d.range, d.flavor, d.line]), [
+    ['tool.poetry.dependencies', 'requests', '^2.20', 'poetry', 3],
+    ['tool.poetry.dependencies', 'django', '>=3.2,<5', 'poetry', 4],
+    ['tool.poetry.group.dev.dependencies', 'pytest', '^7.0 || ^8.0', 'poetry', 8]
+  ])
+  assert.equal(skipped.length, 2)
+})

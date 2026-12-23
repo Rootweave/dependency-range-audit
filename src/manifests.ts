@@ -2,7 +2,8 @@
 import semver from 'semver'
 import { parse as parseToml } from 'smol-toml'
 import { parseRequirement } from './pypi/requirement.js'
-import { ecosystems } from './ecosystems.js'
+import { ecosystems, poetry } from './ecosystems.js'
+const poetryValid = (r: string): boolean => poetry.isValidRange(r)
 import { parseGemComparator } from './rubygems/requirement.js'
 
 export interface Declared {
@@ -23,6 +24,8 @@ export interface Declared {
   marker?: string | null
   /** Something the reader should know about this declaration. */
   note?: string
+  /** A dialect of the ecosystem's range syntax: Poetry's constraints in pyproject.toml. */
+  flavor?: 'poetry'
   /** What the manifest says beyond the range (composer.json's minimum-stability). */
   context?: { minimumStability?: string }
 }
@@ -183,6 +186,37 @@ export function readPyproject (content: string, file: string): ManifestEntries {
   const groups = table(data['dependency-groups'])
   if (groups !== null) for (const [group, list] of Object.entries(groups)) take(list, `dependency-groups.${group}`)
   if (buildSystem !== null) take(buildSystem.requires, 'build-system.requires')
+  // Poetry: [tool.poetry.dependencies], [tool.poetry.dev-dependencies], [tool.poetry.group.NAME.dependencies].
+  const tool = table(data.tool)
+  const poetryTable = tool === null ? null : table(tool.poetry)
+  if (poetryTable !== null) {
+    const sections: Array<[string, unknown]> = [['tool.poetry.dependencies', poetryTable.dependencies], ['tool.poetry.dev-dependencies', poetryTable['dev-dependencies']]]
+    const groups = table(poetryTable.group)
+    if (groups !== null) for (const [g, v] of Object.entries(groups)) sections.push([`tool.poetry.group.${g}.dependencies`, table(v)?.dependencies])
+    for (const [section, deps] of sections) {
+      const t = table(deps)
+      if (t === null) continue
+      for (const [key, spec] of Object.entries(t)) {
+        if (key.toLowerCase() === 'python') continue
+        const st = table(spec)
+        const shown = typeof spec === 'string' ? `${key} = ${JSON.stringify(spec)}` : `${key} = ...`
+        const line = locate(typeof spec === 'string' ? spec : (typeof st?.version === 'string' ? st.version : key))
+        const skip = (reason: string): void => { out.skipped.push({ file, section, line, text: shown, reason }) }
+        let written: string
+        let format = (v: string): string => `${key} = ${JSON.stringify(v)}`
+        if (typeof spec === 'string') written = spec
+        else if (st !== null) {
+          if (['git', 'path', 'url'].some((k) => k in st)) { skip('a git, path or URL dependency'); continue }
+          if (typeof st.version !== 'string') { skip('no version'); continue }
+          written = st.version
+          const more = Object.keys(st).some((k) => k !== 'version') ? ', ...' : ''
+          format = (v) => `${key} = { version = ${JSON.stringify(v)}${more} }`
+        } else { skip(Array.isArray(spec) ? 'several constraints for different environments' : 'not a string or table'); continue }
+        if (!poetryValid(written)) { skip('not a Poetry version constraint'); continue }
+        out.declared.push({ ecosystem: 'PyPI', flavor: 'poetry', name: key, range: written, file, section, line, text: format(written), withRange: format })
+      }
+    }
+  }
   return out
 }
 

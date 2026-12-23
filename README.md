@@ -33,7 +33,8 @@ from the registry's published versions and the
 4. the rewritten range in the ecosystem's own syntax, with the smallest
    textual change, checked to admit exactly the intended versions.
 
-Supported: PyPI (`pyproject.toml`, pip requirements files), npm
+Supported: PyPI (`pyproject.toml` including Poetry's
+`[tool.poetry]` dependencies, pip requirements files, `Pipfile`), npm
 (`package.json`), crates.io (`Cargo.toml`) and, after 0.1.0, Packagist
 (`composer.json`), RubyGems (`Gemfile`, `*.gemspec`) and NuGet (`*.csproj`,
 `*.fsproj`, `*.vbproj`, `Directory.Packages.props`).
@@ -45,7 +46,13 @@ Supported: PyPI (`pyproject.toml`, pip requirements files), npm
   pre-release rules) agree with
   [packaging](https://pypi.org/project/packaging/) 26.4 on 170,000 random
   cases, 90,000 of them with versions next to the specifiers' bounds
-  (`scripts/differential-pypi`). npm ranges are evaluated with
+  (`scripts/differential-pypi`). Poetry constraints (`^1.2`, `~1.2`,
+  `1.2.*`, `||`) are translated into PEP 440 specifier sets; on 45,000
+  random constraints and 360,000 version checks they admit the same
+  versions as poetry-core 2.5.0's `allows`, except 3 checks of one known
+  kind: poetry-core excludes the post-releases of V for `!=V` when it is
+  combined with another constraint, PEP 440 does not
+  (`scripts/differential-poetry`). npm ranges are evaluated with
   [node-semver](https://www.npmjs.com/package/semver), npm's own library.
 - Cargo version requirements (`src/cargo`, a port of the Rust
   [semver](https://crates.io/crates/semver) crate that Cargo uses): parsing
@@ -132,19 +139,24 @@ npx @rootweave/dependency-range-audit                 # manifests in the current
 npx @rootweave/dependency-range-audit path/to/pyproject.toml requirements-dev.txt
 npx @rootweave/dependency-range-audit --json Cargo.toml > report.json
 npx @rootweave/dependency-range-audit --fix package.json
+npx @rootweave/dependency-range-audit .                                # the whole repository
 ```
 
 Manifests: `package.json` (dependencies, devDependencies,
 optionalDependencies, peerDependencies; `npm:` aliases), `pyproject.toml`
 (`[project]` dependencies and optional-dependencies, `[dependency-groups]`,
-`[build-system]` requires), pip requirements files (`*.txt`, `*.in`),
+`[build-system]` requires, `[tool.poetry]` dependencies, dev-dependencies
+and groups), pip requirements files (`*.txt`, `*.in`), `Pipfile` (every
+package category),
 `Cargo.toml` (dependencies, dev- and build-dependencies, `[target.*]`
 sections, `[workspace.dependencies]`, renamed packages), `composer.json`
 (require, require-dev; platform packages such as `php` and `ext-*` are
 skipped), `Gemfile` and `*.gemspec`, and MSBuild project files and
 `Directory.Packages.props` (PackageReference, PackageVersion,
-GlobalPackageReference). Without arguments, the manifests in the current
-directory are used. Declarations
+GlobalPackageReference). A directory argument stands for the manifests in
+its tree (without `node_modules`, virtual environments, `vendor`, `target`,
+`build`, `dist` and hidden directories); without arguments, the manifests in
+the current directory are used. Declarations
 without a registry range (paths, URLs, git, tags, workspace inheritance) are
 counted as skipped, with the reason in `--json`; a Cargo path or git
 dependency that also has a `version` is audited by that version (what the

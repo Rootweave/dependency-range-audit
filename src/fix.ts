@@ -30,8 +30,12 @@ function candidates (content: string, file: string, finding: Finding): Edit[] {
   const base = baseName(file)
   const edits: Edit[] = []
   if (base === 'pyproject.toml') {
-    // A TOML basic string (JSON's escaping covers what requirements contain) or a literal string.
-    for (const [from, to] of [[JSON.stringify(text), JSON.stringify(suggestion)], [`'${text}'`, `'${suggestion}'`]] as const) {
+    // A TOML basic string (JSON's escaping covers what requirements contain) or a literal string; for Poetry, the
+    // constraint string.
+    const poetryForm = finding.declared.flavor === 'poetry'
+    const from0 = poetryForm ? finding.declared.range : text
+    const to0 = poetryForm ? finding.audit.rewritten as string : suggestion
+    for (const [from, to] of [[JSON.stringify(from0), JSON.stringify(to0)], [`'${from0}'`, `'${to0}'`]] as const) {
       for (const at of occurrences(content, from)) edits.push({ start: at, end: at + from.length, replacement: to })
     }
   } else if (/\.(cs|fs|vb)proj$|\.(props|targets)$/i.test(base)) {

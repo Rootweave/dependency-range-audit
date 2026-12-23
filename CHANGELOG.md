@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Poetry: `[tool.poetry]` dependencies, dev-dependencies and groups in
+  `pyproject.toml`, with Poetry's constraint syntax (checked against
+  poetry-core); `Pipfile`.
+- A directory argument stands for the manifests in its tree.
 - `--sarif`: SARIF 2.1.0 output for code scanning (validated against the
   OASIS schema).
 - Packagist: `composer.json` (require, require-dev), Composer constraints
