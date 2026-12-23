@@ -1,0 +1,56 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readRequirementsTxt, readPyproject, readPackageJson, readManifest } from '../dist/index.js'
+
+test('requirements files', () => {
+  const { declared, skipped } = readRequirementsTxt([
+    '# comment',
+    'Django>=3.2,<5  # inline comment',
+    'requests[socks] >=2.20 \\',
+    '    ; python_version >= "3.8"',
+    'numpy==1.26.4 --hash=sha256:abc',
+    '-r other.txt',
+    '-e .',
+    './local/pkg',
+    'pkg @ https://example.com/pkg.whl',
+    'tool>=${VERSION}',
+    'urllib3'
+  ].join('\n'), 'requirements.txt')
+  assert.deepEqual(declared.map((d) => [d.name, d.range, d.line]), [['Django', '>=3.2,<5', 2], ['requests', '>=2.20', 3], ['numpy', '==1.26.4', 5], ['urllib3', '', 11]])
+  assert.equal(declared[0].withRange('>=4.2,<5'), 'Django>=4.2,<5')
+  assert.equal(declared[3].withRange('>=2.0'), 'urllib3>=2.0')
+  assert.equal(skipped.length, 5)
+})
+
+test('pyproject.toml', () => {
+  const { declared } = readPyproject(`
+[build-system]
+requires = ["setuptools>=61"]
+[project]
+name = "x"
+dependencies = ["attrs>=21", "rich ; sys_platform != 'win32'"]
+[project.optional-dependencies]
+docs = ["sphinx>=7,<8"]
+[dependency-groups]
+test = ["pytest>=8", {include-group = "docs"}]
+`, 'pyproject.toml')
+  assert.deepEqual(declared.map((d) => [d.section, d.name, d.range, d.line]), [
+    ['project.dependencies', 'attrs', '>=21', 6],
+    ['project.dependencies', 'rich', '', 6],
+    ['project.optional-dependencies.docs', 'sphinx', '>=7,<8', 8],
+    ['dependency-groups.test', 'pytest', '>=8', 10],
+    ['build-system.requires', 'setuptools', '>=61', 3]
+  ])
+  assert.equal(declared[1].withRange('>=13'), "rich>=13 ; sys_platform != 'win32'")
+})
+
+test('package.json', () => {
+  const { declared, skipped } = readPackageJson(JSON.stringify({
+    dependencies: { lodash: '^4.17.0', ws: 'npm:ws@^7.0.0', local: 'file:../x', tag: 'latest', gh: 'github:a/b' },
+    devDependencies: { '@scope/p': '~1.2' }
+  }, null, 2), 'package.json')
+  assert.deepEqual(declared.map((d) => [d.section, d.name, d.range]), [['dependencies', 'lodash', '^4.17.0'], ['dependencies', 'ws', '^7.0.0'], ['devDependencies', '@scope/p', '~1.2']])
+  assert.equal(declared[1].withRange('^7.5.10'), '"ws": "npm:ws@^7.5.10"')
+  assert.equal(skipped.length, 3)
+  assert.throws(() => readManifest('', 'Cargo.toml'))
+})

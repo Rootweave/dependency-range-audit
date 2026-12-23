@@ -1,0 +1,73 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { auditRange, distinctAdvisories, pypi, npm, rangeContains, affects } from '../dist/index.js'
+
+const pub = (...vs) => vs.map((version) => (typeof version === 'string' ? { version } : version))
+const record = (id, ecosystem, name, events, extra = {}) => ({ id, affected: [{ package: { ecosystem, name }, ranges: [{ type: 'ECOSYSTEM', events }] }], ...extra })
+
+test('OSV range evaluation', () => {
+  const r = { type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '1.2' }, { introduced: '2.0' }, { last_affected: '2.1' }] }
+  const c = pypi.compare
+  assert.equal(rangeContains(r, '1.1', c), true)
+  assert.equal(rangeContains(r, '1.2', c), false)
+  assert.equal(rangeContains(r, '2.1', c), true)
+  assert.equal(rangeContains(r, '2.2', c), false)
+  assert.equal(rangeContains({ type: 'GIT', events: [{ introduced: '0' }] }, '1.0', c), false)
+  assert.equal(rangeContains({ type: 'ECOSYSTEM', events: [{ introduced: 'not a version' }] }, '1.0', c), null)
+  const options = { ecosystem: 'PyPI', name: 'Foo_Bar', normalizeName: pypi.normalizeName, compare: c, same: pypi.same }
+  assert.equal(affects(record('X', 'PyPI', 'foo-bar', [{ introduced: '0' }]), '1.0', options), true)
+  assert.equal(affects(record('X', 'PyPI', 'foo-bar', [{ introduced: '0' }], { withdrawn: '2024-01-01T00:00:00Z' }), '1.0', options), false)
+  assert.equal(affects(record('X', 'npm', 'foo-bar', [{ introduced: '0' }]), '1.0', options), false)
+  assert.equal(affects({ id: 'Y', affected: [{ package: { ecosystem: 'PyPI', name: 'foo-bar' }, versions: ['1.0.0'] }] }, '1.0', options), true)
+})
+
+test('raise-floor: the smallest admitted version above every vulnerable one, rewritten in place', () => {
+  const versions = pub('1.0', '1.1', '1.2', '1.3', '2.0', '2.1')
+  const records = [record('A', 'PyPI', 'pkg', [{ introduced: '0' }, { fixed: '1.2' }]), record('B', 'PyPI', 'pkg', [{ introduced: '1.3' }, { fixed: '2.0' }])]
+  const a = auditRange(pypi, 'pkg', '>=1.0,<3', versions, records)
+  assert.equal(a.status, 'raise-floor')
+  assert.deepEqual(a.vulnerable.map((v) => v.version), ['1.0', '1.1', '1.3'])
+  assert.equal(a.safeFloor, '2.0', 'a vulnerability that comes back in 1.3 moves the floor past it')
+  assert.equal(a.rewritten, '>=2.0,<3')
+  assert.equal(auditRange(pypi, 'pkg', '', versions, records).rewritten, '>=2.0')
+  assert.equal(auditRange(pypi, 'pkg', '<3', versions, records).rewritten, '<3,>=2.0')
+  assert.equal(auditRange(pypi, 'pkg', '~=1.0', pub('1.0', '1.1', '1.2', '2.0'), records.slice(0, 1)).rewritten, '~=1.2')
+})
+
+test('no-safe-version and no-versions', () => {
+  const versions = pub('1.0', '1.1', '2.0', '2.1')
+  const records = [record('A', 'PyPI', 'pkg', [{ introduced: '0' }, { fixed: '2.1' }])]
+  const a = auditRange(pypi, 'pkg', '==1.*', versions, records)
+  assert.equal(a.status, 'no-safe-version')
+  assert.equal(a.nextSafeOutside, '2.1')
+  assert.equal(auditRange(pypi, 'pkg', '>=3', versions, records).status, 'no-versions')
+  assert.equal(auditRange(pypi, 'pkg', '>=2.1', versions, records).status, 'ok')
+})
+
+test('yanked releases are admitted only if nothing else matches', () => {
+  const versions = pub('1.0', { version: '1.1', yanked: true }, '1.2')
+  const records = [record('A', 'PyPI', 'pkg', [{ introduced: '1.1' }, { fixed: '1.2' }])]
+  assert.equal(auditRange(pypi, 'pkg', '>=1.0', versions, records).status, 'ok')
+  assert.equal(auditRange(pypi, 'pkg', '==1.1', versions, records).status, 'no-safe-version')
+})
+
+test('npm: caret, tilde, x-ranges, hyphen ranges and alternatives keep their form', () => {
+  const versions = pub('1.0.0', '1.2.0', '1.2.5', '1.3.0', '2.0.0', '2.1.0', '3.0.0-beta.1')
+  const records = [{ id: 'A', affected: [{ package: { ecosystem: 'npm', name: 'p' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.2.5' }] }] }] }]
+  const floor = (range) => auditRange(npm, 'p', range, versions, records)
+  assert.equal(floor('^1.0.0').rewritten, '^1.2.5')
+  assert.equal(floor('~1.2.0').rewritten, '~1.2.5')
+  assert.equal(floor('1.x').rewritten, '^1.2.5')
+  assert.equal(floor('1.0.0 - 1.3.0').rewritten, '1.2.5 - 1.3.0')
+  assert.equal(floor('>=1.0.0 <2.0.0').rewritten, '>=1.2.5 <2.0.0')
+  assert.equal(floor('*').rewritten, '>=1.2.5')
+  assert.equal(floor('^1.0.0 || ^2.0.0').rewritten, '^1.2.5 || ^2.0.0')
+  assert.equal(floor('1.0.0').status, 'no-safe-version')
+  const later = [{ id: 'B', affected: [{ package: { ecosystem: 'npm', name: 'p' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '2.0.0' }] }] }] }]
+  assert.equal(auditRange(npm, 'p', '^1.0.0 || ^2.0.0', versions, later).rewritten, '^2.0.0', 'an alternative below the floor is dropped')
+})
+
+test('aliases are counted once', () => {
+  const records = [{ id: 'GHSA-1', aliases: ['CVE-1'] }, { id: 'PYSEC-1', aliases: ['CVE-1'] }, { id: 'PYSEC-2' }]
+  assert.deepEqual(distinctAdvisories(['GHSA-1', 'PYSEC-1', 'PYSEC-2'], records), ['GHSA-1', 'PYSEC-2'])
+})

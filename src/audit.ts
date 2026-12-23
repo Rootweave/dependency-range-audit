@@ -1,0 +1,125 @@
+// The audit of one declared range: which admitted versions are known to be vulnerable, and the smallest lower bound
+// that leaves none of them admitted.
+import type { Ecosystem, PublishedVersion } from './ecosystems.js'
+import { affects, type OsvRecord } from './osv.js'
+
+export interface VulnerableVersion {
+  version: string
+  /** Advisory ids (OSV ids, e.g. GHSA-..., PYSEC-...); records that are aliases of each other are all listed. */
+  advisories: string[]
+}
+
+/**
+ * Groups advisory ids that denote the same vulnerability (OSV `aliases`, e.g. a GHSA and a PYSEC record of one
+ * CVE): one id per group, a GHSA id if the group has one.
+ */
+export function distinctAdvisories (ids: string[], records: OsvRecord[]): string[] {
+  const parent = new Map<string, string>()
+  const find = (x: string): string => {
+    let r = x
+    while (parent.has(r) && parent.get(r) !== r) r = parent.get(r) as string
+    parent.set(x, r)
+    return r
+  }
+  const union = (a: string, b: string): void => {
+    if (!parent.has(a)) parent.set(a, a)
+    if (!parent.has(b)) parent.set(b, b)
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent.set(ra, rb)
+  }
+  const wanted = new Set(ids)
+  for (const r of records) {
+    if (!wanted.has(r.id)) continue
+    union(r.id, r.id)
+    for (const a of Array.isArray(r.aliases) ? r.aliases : []) if (typeof a === 'string') union(r.id, a)
+  }
+  const groups = new Map<string, string[]>()
+  for (const id of wanted) {
+    const root = find(id)
+    groups.set(root, [...(groups.get(root) ?? []), id])
+  }
+  const rank = (id: string): string => (id.startsWith('GHSA-') ? '0' : '1') + id
+  return [...groups.values()].map((g) => g.sort((a, b) => (rank(a) < rank(b) ? -1 : 1))[0] as string).sort()
+}
+
+export type Status =
+  /** No admitted version is known to be vulnerable. */
+  | 'ok'
+  /** Raising the lower bound to `safeFloor` excludes every known-vulnerable admitted version. */
+  | 'raise-floor'
+  /** The newest admitted version is vulnerable: no lower bound helps. */
+  | 'no-safe-version'
+  /** The range admits no published version. */
+  | 'no-versions'
+
+export interface RangeAudit {
+  status: Status
+  /** Admitted published versions, ascending. */
+  admitted: string[]
+  /** The admitted versions that are known to be vulnerable, ascending. */
+  vulnerable: VulnerableVersion[]
+  /** For 'raise-floor': the smallest admitted version above every vulnerable admitted version. */
+  safeFloor: string | null
+  /** For 'raise-floor': the range with its lower bound raised to safeFloor, verified; null if none was found. */
+  rewritten: string | null
+  /**
+   * For 'no-safe-version': the smallest published, non-vulnerable, non-pre-release version above the newest
+   * vulnerable admitted one (outside the range), or null if there is none.
+   */
+  nextSafeOutside: string | null
+  /** Advisories whose ranges could not be evaluated for some admitted version (their versions do not parse). */
+  unevaluated: string[]
+  /** The advisories that affect admitted versions, one id per vulnerability (see distinctAdvisories). */
+  distinct: string[]
+}
+
+export function auditRange (eco: Ecosystem, name: string, range: string, published: PublishedVersion[], records: OsvRecord[]): RangeAudit {
+  const admitted = eco.admitted(range, published)
+  const options = { ecosystem: eco.osv, name, normalizeName: eco.normalizeName, compare: eco.compare, same: eco.same }
+  const unevaluated = new Set<string>()
+  const advisoriesOf = (version: string): string[] => {
+    const ids: string[] = []
+    for (const r of records) {
+      const hit = affects(r, version, options)
+      if (hit === true) ids.push(r.id)
+      else if (hit === null) unevaluated.add(r.id)
+    }
+    return ids
+  }
+  const vulnerable: VulnerableVersion[] = []
+  for (const v of admitted) {
+    const ids = advisoriesOf(v)
+    if (ids.length > 0) vulnerable.push({ version: v, advisories: ids })
+  }
+  const result: RangeAudit = {
+    status: 'ok',
+    admitted,
+    vulnerable,
+    safeFloor: null,
+    rewritten: null,
+    nextSafeOutside: null,
+    unevaluated: [...unevaluated].sort(),
+    distinct: distinctAdvisories([...new Set(vulnerable.flatMap((v) => v.advisories))], records)
+  }
+  if (admitted.length === 0) return { ...result, status: 'no-versions' }
+  if (vulnerable.length === 0) return result
+  const newest = (vulnerable[vulnerable.length - 1] as VulnerableVersion).version
+  const above = admitted.filter((v) => eco.compare(v, newest) > 0)
+  if (above.length === 0) {
+    const outside = published
+      .filter((p) => p.yanked !== true && eco.isValid(p.version) && !eco.isPrerelease(p.version) && eco.compare(p.version, newest) > 0)
+      .map((p) => p.version)
+      .sort(eco.compare)
+      .find((v) => advisoriesOf(v).length === 0)
+    return { ...result, status: 'no-safe-version', nextSafeOutside: outside ?? null, unevaluated: [...unevaluated].sort() }
+  }
+  const floor = above[0] as string
+  return {
+    ...result,
+    status: 'raise-floor',
+    safeFloor: floor,
+    rewritten: eco.raiseFloor(range, floor, published),
+    unevaluated: [...unevaluated].sort()
+  }
+}

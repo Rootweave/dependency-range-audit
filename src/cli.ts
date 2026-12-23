@@ -1,0 +1,78 @@
+#!/usr/bin/env node
+// dependency-range-audit [--json] [MANIFEST ...]
+import { existsSync, readFileSync } from 'node:fs'
+import { readManifest, type Declared, type Skipped } from './manifests.js'
+import { auditDeclared, type Report } from './run.js'
+import { onlineSources } from './sources.js'
+
+const USAGE = `usage: dependency-range-audit [--json] [MANIFEST ...]
+
+Audits the version ranges declared in package.json, pyproject.toml and pip
+requirements files against OSV advisories. Without MANIFEST, uses the ones in
+the current directory. Exit status: 0 if no range admits a known-vulnerable
+version, 1 if one does, 2 on errors.`
+
+function summarize (versions: string[]): string {
+  if (versions.length <= 6) return versions.join(', ')
+  return `${versions.slice(0, 3).join(', ')}, ... ${versions.slice(-2).join(', ')}`
+}
+
+function printText (report: Report): void {
+  for (const f of report.findings) {
+    const { declared: d, audit: a } = f
+    if (a.status === 'ok') continue
+    console.log(`${d.file}:${d.line} [${d.section}] ${d.text}`)
+    if (a.status === 'no-versions') {
+      console.log('  admits no published version')
+      continue
+    }
+    const ids = a.distinct
+    console.log(`  admits ${a.admitted.length} published versions; ${a.vulnerable.length} known-vulnerable: ${summarize(a.vulnerable.map((v) => v.version))}`)
+    console.log(`  ${ids.length} ${ids.length === 1 ? 'vulnerability' : 'vulnerabilities'}: ${ids.length <= 8 ? ids.join(', ') : `${ids.slice(0, 8).join(', ')}, ... (--json lists all)`}`)
+    if (a.status === 'raise-floor') {
+      console.log(`  smallest safe lower bound: ${a.safeFloor as string}`)
+      console.log(f.suggestion !== null ? `  suggested: ${f.suggestion}` : '  (no rewrite of the range was verified; raise the lower bound by hand)')
+    } else {
+      console.log(`  the newest admitted version is vulnerable; ${a.nextSafeOutside !== null ? `the next safe version, ${a.nextSafeOutside}, is outside the range` : 'no safe newer version is published'}`)
+    }
+    if (a.unevaluated.length > 0) console.log(`  could not evaluate: ${a.unevaluated.join(', ')}`)
+  }
+  for (const e of report.errors) console.log(`${e.declared.file}:${e.declared.line} ${e.declared.text}\n  error: ${e.error}`)
+  const bad = report.findings.filter((f) => f.audit.vulnerable.length > 0).length
+  console.log(`\n${report.findings.length} ranges audited, ${bad} admit known-vulnerable versions, ${report.skipped.length} declarations skipped, ${report.errors.length} errors.`)
+}
+
+async function main (argv: string[]): Promise<number> {
+  let json = false
+  const files: string[] = []
+  for (const arg of argv) {
+    if (arg === '--json') json = true
+    else if (arg === '-h' || arg === '--help') { console.log(USAGE); return 0 } else if (arg.startsWith('-')) { console.error(`unknown option ${arg}\n${USAGE}`); return 2 } else files.push(arg)
+  }
+  if (files.length === 0) {
+    for (const f of ['package.json', 'pyproject.toml', 'requirements.txt']) if (existsSync(f)) files.push(f)
+    if (files.length === 0) { console.error(`no manifest found in the current directory\n${USAGE}`); return 2 }
+  }
+  const declared: Declared[] = []
+  const skipped: Skipped[] = []
+  for (const file of files) {
+    try {
+      const entries = readManifest(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''), file)
+      declared.push(...entries.declared)
+      skipped.push(...entries.skipped)
+    } catch (error) {
+      console.error(`${file}: ${(error as Error).message}`)
+      return 2
+    }
+  }
+  const report = await auditDeclared(declared, skipped, onlineSources())
+  if (json) console.log(JSON.stringify(report, null, 2))
+  else printText(report)
+  if (report.errors.length > 0) return 2
+  return report.findings.some((f) => f.audit.vulnerable.length > 0) ? 1 : 0
+}
+
+main(process.argv.slice(2)).then((code) => { process.exitCode = code }, (error: unknown) => {
+  console.error(error)
+  process.exitCode = 2
+})

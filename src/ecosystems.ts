@@ -1,0 +1,195 @@
+// What a range admits in each ecosystem, and how to raise its lower bound in the ecosystem's own syntax.
+import semver from 'semver'
+import { filterVersions, parseSpecifiers, type Clause } from './pypi/specifier.js'
+import { compareParsed, compareVersions as comparePep440, isPrerelease, parseVersion } from './pypi/version.js'
+import { normalizeName as normalizePypiName } from './pypi/requirement.js'
+
+/** A published version as the registry lists it. */
+export interface PublishedVersion {
+  version: string
+  /** PyPI: every file of the release is yanked (PEP 592). Installers skip yanked releases if they can. */
+  yanked?: boolean
+  /** npm: the version is deprecated (still installable). */
+  deprecated?: boolean
+}
+
+export interface Ecosystem {
+  /** The OSV ecosystem name. */
+  osv: 'PyPI' | 'npm'
+  normalizeName: (name: string) => string
+  isValid: (version: string) => boolean
+  compare: (a: string, b: string) => number
+  same: (a: string, b: string) => boolean
+  isPrerelease: (version: string) => boolean
+  /** Whether the range text is valid in this ecosystem. */
+  isValidRange: (range: string) => boolean
+  /** The published versions the range admits, ascending. */
+  admitted: (range: string, published: PublishedVersion[]) => string[]
+  /**
+   * The range rewritten so that it admits exactly the versions it admits now that are >= floor (on the published
+   * versions, and for npm also on all versions, by node-semver's subset check). null if no rewrite is verified.
+   */
+  raiseFloor: (range: string, floor: string, published: PublishedVersion[]) => string | null
+}
+
+const sortAscending = (eco: Pick<Ecosystem, 'compare'>, versions: string[]): string[] => [...versions].sort(eco.compare)
+
+const sameList = (a: string[], b: string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
+
+// --- PyPI ---
+
+function pypiAdmitted (range: string, published: PublishedVersion[]): string[] {
+  const clauses = parseSpecifiers(range)
+  const valid = published.filter((p) => parseVersion(p.version) !== null)
+  // pip drops versions that are not PEP 440 and ranks yanked releases last: it takes one only if nothing else matches.
+  let result = filterVersions(clauses, valid.filter((p) => p.yanked !== true).map((p) => p.version))
+  if (result.length === 0) result = filterVersions(clauses, valid.map((p) => p.version))
+  return sortAscending(pypi, result)
+}
+
+function joinClauses (range: string, clauses: Clause[], replace: Map<Clause, string>): string {
+  let out = ''
+  let at = 0
+  for (const c of clauses) {
+    const r = replace.get(c)
+    if (r === undefined) continue
+    out += range.slice(at, c.start) + r
+    at = c.end
+  }
+  return out + range.slice(at)
+}
+
+function pypiRaiseFloor (range: string, floor: string, published: PublishedVersion[]): string | null {
+  const clauses = parseSpecifiers(range)
+  const f = parseVersion(floor)
+  if (f === null) return null
+  const expected = pypiAdmitted(range, published).filter((v) => comparePep440(v, floor) >= 0)
+  const candidates: string[] = []
+  // 1. Raise an existing lower bound in place.
+  for (const c of clauses) {
+    if (c.operator === '>=' || c.operator === '>') candidates.push(joinClauses(range, clauses, new Map([[c, `>=${floor}`]])))
+  }
+  // 2. ~=X.Y keeps its upper bound if the floor has the same release prefix and no more components.
+  for (const c of clauses) {
+    if (c.operator !== '~=') continue
+    const x = parseVersion(c.version)
+    if (x === null) continue
+    const n = x.release.length
+    const fr = f.release
+    if (isPrerelease(f) || f.post !== null || f.local !== null || fr.length > n) continue
+    const padded = [...fr, ...Array<string>(n - fr.length).fill('0')]
+    candidates.push(joinClauses(range, clauses, new Map([[c, `~=${padded.join('.')}`]])))
+  }
+  // 3. Add a lower bound.
+  candidates.push(clauses.length === 0 ? `>=${floor}` : `${range},>=${floor}`)
+  for (const candidate of candidates) {
+    let got: string[]
+    try { got = pypiAdmitted(candidate, published) } catch { continue }
+    if (sameList(got, expected)) return candidate
+  }
+  return null
+}
+
+export const pypi: Ecosystem = {
+  osv: 'PyPI',
+  normalizeName: normalizePypiName,
+  isValid: (v) => parseVersion(v) !== null,
+  compare: comparePep440,
+  same: (a, b) => {
+    const x = parseVersion(a)
+    const y = parseVersion(b)
+    return x !== null && y !== null && compareParsed(x, y) === 0
+  },
+  isPrerelease: (v) => {
+    const p = parseVersion(v)
+    return p !== null && isPrerelease(p)
+  },
+  isValidRange: (range) => {
+    try { parseSpecifiers(range); return true } catch { return false }
+  },
+  admitted: pypiAdmitted,
+  raiseFloor: pypiRaiseFloor
+}
+
+// --- npm ---
+
+function npmAdmitted (range: string, published: PublishedVersion[]): string[] {
+  const r = new semver.Range(range)
+  return sortAscending(npm, published.map((p) => p.version).filter((v) => semver.valid(v) !== null && r.test(v)))
+}
+
+// One comparator set of a range: rewrite its lower bound, keeping the operator style where the meaning allows.
+function alternativeCandidates (alt: string, floor: string): string[] {
+  const text = alt.trim()
+  const out: string[] = []
+  const caret = /^\^\s*v?([0-9xX*]+(?:\.[0-9xX*]+){0,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/.exec(text)
+  const tilde = /^~>?\s*v?([0-9xX*]+(?:\.[0-9xX*]+){0,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/.exec(text)
+  if (caret !== null) out.push(`^${floor}`)
+  if (tilde !== null) out.push(`~${floor}`)
+  // A partial or x-range (1, 1.x, 1.2.*) is a caret or tilde range in disguise.
+  if (/^v?\d+(?:\.(?:x|X|\*))?(?:\.(?:x|X|\*))?$/.test(text)) out.push(`^${floor}`)
+  if (/^v?\d+\.\d+(?:\.(?:x|X|\*))?$/.test(text)) out.push(`~${floor}`)
+  // A hyphen range keeps its upper end.
+  const hyphen = /^(\S+)\s+-\s+(\S+)$/.exec(text)
+  if (hyphen !== null) out.push(`${floor} - ${hyphen[2] as string}`)
+  // Replace a >= or > comparator.
+  const parts = text.split(/\s+/)
+  const lower = parts.findIndex((p) => /^>=?/.test(p))
+  if (lower >= 0) {
+    const next = [...parts]
+    next[lower] = `>=${floor}`
+    out.push(next.join(' '))
+  }
+  if (text === '' || text === '*' || text === 'x' || text === 'X') out.push(`>=${floor}`)
+  // Otherwise intersect: node-semver's comparators of the alternative and the bound. (A hyphen range cannot be
+  // combined with other comparators as written.)
+  out.push(hyphen !== null ? `${new semver.Range(text).range} >=${floor}` : `${text} >=${floor}`)
+  return out
+}
+
+function npmRaiseFloor (range: string, floor: string, published: PublishedVersion[]): string | null {
+  if (semver.valid(floor) === null) return null
+  const expected = npmAdmitted(range, published).filter((v) => semver.gte(v, floor))
+  const bound = `>=${floor}`
+  const kept: string[] = []
+  for (const alt of range.split('||')) {
+    const text = alt.trim()
+    let r: semver.Range
+    try { r = new semver.Range(text === '' ? '*' : text) } catch { return null }
+    // Alternatives entirely below the floor are dropped; those entirely above it are kept as written.
+    if (!semver.intersects(r, bound)) continue
+    if (semver.subset(r, bound)) { kept.push(text); continue }
+    const target = `${r.range === '' ? '*' : r.range} ${bound}`
+    const found = alternativeCandidates(text, floor).find((c) => {
+      try {
+        return semver.subset(c, target) && semver.subset(target, c)
+      } catch {
+        return false
+      }
+    })
+    if (found === undefined) return null
+    kept.push(found)
+  }
+  if (kept.length === 0) return null
+  const candidate = kept.join(' || ')
+  try {
+    if (!sameList(npmAdmitted(candidate, published), expected)) return null
+  } catch {
+    return null
+  }
+  return candidate
+}
+
+export const npm: Ecosystem = {
+  osv: 'npm',
+  normalizeName: (name) => name,
+  isValid: (v) => semver.valid(v) !== null,
+  compare: (a, b) => semver.compare(a, b),
+  same: (a, b) => semver.valid(a) !== null && semver.valid(b) !== null && semver.eq(a, b),
+  isPrerelease: (v) => semver.prerelease(v) !== null,
+  isValidRange: (range) => semver.validRange(range) !== null,
+  admitted: npmAdmitted,
+  raiseFloor: npmRaiseFloor
+}
+
+export const ecosystems = { PyPI: pypi, npm } as const

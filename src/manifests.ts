@@ -1,0 +1,200 @@
+// Declared dependency ranges in manifests: requirements files, pyproject.toml and package.json.
+import semver from 'semver'
+import { parse as parseToml } from 'smol-toml'
+import { parseRequirement } from './pypi/requirement.js'
+
+export interface Declared {
+  ecosystem: 'PyPI' | 'npm'
+  /** The registry name. */
+  name: string
+  /** The range in the ecosystem's syntax ("" for any version). */
+  range: string
+  file: string
+  /** Where in the manifest: "project.dependencies", "devDependencies", ... */
+  section: string
+  /** 1-based line of the declaration (0 if unknown). */
+  line: number
+  /** The declaration as written. */
+  text: string
+  /** Rebuilds the declaration text with another range. */
+  withRange: (range: string) => string
+  marker?: string | null
+}
+
+export interface Skipped {
+  file: string
+  section: string
+  line: number
+  text: string
+  reason: string
+}
+
+export interface ManifestEntries { declared: Declared[], skipped: Skipped[] }
+
+function lineOf (text: string, index: number): number {
+  if (index < 0) return 0
+  let line = 1
+  for (let i = 0; i < index; i++) if (text.charCodeAt(i) === 10) line++
+  return line
+}
+
+function fromRequirement (requirement: string, file: string, section: string, line: number, out: ManifestEntries): void {
+  let req
+  try {
+    req = parseRequirement(requirement)
+  } catch (error) {
+    out.skipped.push({ file, section, line, text: requirement, reason: (error as Error).message })
+    return
+  }
+  if (req.url !== null) {
+    out.skipped.push({ file, section, line, text: requirement, reason: 'a direct URL reference has no version range' })
+    return
+  }
+  const { specifierStart, specifierEnd } = req
+  out.declared.push({
+    ecosystem: 'PyPI',
+    name: req.name,
+    range: req.specifier,
+    file,
+    section,
+    line,
+    text: requirement,
+    marker: req.marker,
+    withRange: (range) => {
+      if (req.specifier !== '') return requirement.slice(0, specifierStart) + range + requirement.slice(specifierEnd)
+      // No specifier yet: put it after the name and extras.
+      return requirement.slice(0, specifierStart).trimEnd() + range + (specifierStart < requirement.length ? ' ' + requirement.slice(specifierStart).trimStart() : '')
+    }
+  })
+}
+
+/** pip requirements files: comments, line continuations, options; -r/-c includes are listed as skipped. */
+export function readRequirementsTxt (content: string, file: string): ManifestEntries {
+  const out: ManifestEntries = { declared: [], skipped: [] }
+  const lines = content.split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const first = i + 1
+    let line = lines[i] as string
+    while (line.endsWith('\\') && i + 1 < lines.length) {
+      line = line.slice(0, -1) + (lines[++i] as string)
+    }
+    // pip's comment rule: '#' at the start of the line or after whitespace.
+    const hash = line.search(/(^|\s)#/)
+    if (hash >= 0) line = line.slice(0, hash)
+    const text = line.trim()
+    if (text === '') continue
+    if (text.startsWith('-')) {
+      if (/^(-r|--requirement|-c|--constraint)\b/.test(text)) {
+        out.skipped.push({ file, section: 'requirements', line: first, text, reason: 'an included file is not followed; audit it separately' })
+      } else if (/^(-e|--editable)\b/.test(text)) {
+        out.skipped.push({ file, section: 'requirements', line: first, text, reason: 'an editable requirement has no version range' })
+      }
+      continue
+    }
+    if (text.includes('${')) {
+      out.skipped.push({ file, section: 'requirements', line: first, text, reason: 'contains an environment variable' })
+      continue
+    }
+    // Per-requirement options (--hash=...) follow the requirement.
+    const tokens = text.split(/\s+/)
+    const firstOption = tokens.findIndex((t) => t.startsWith('-') && /^--?[a-z]/.test(t))
+    const requirement = firstOption < 0 ? text : tokens.slice(0, firstOption).join(' ')
+    if (/^[./]|:\/\/|\.(whl|zip|tar\.gz|tar\.bz2|tgz)$/i.test(requirement.split(/[\s;]/)[0] as string)) {
+      out.skipped.push({ file, section: 'requirements', line: first, text, reason: 'a path or URL has no version range' })
+      continue
+    }
+    fromRequirement(requirement, file, 'requirements', first, out)
+  }
+  return out
+}
+
+/** pyproject.toml: [project] dependencies and optional-dependencies, [dependency-groups], [build-system] requires. */
+export function readPyproject (content: string, file: string): ManifestEntries {
+  const out: ManifestEntries = { declared: [], skipped: [] }
+  const data = parseToml(content) as Record<string, unknown>
+  const used = new Set<number>()
+  const locate = (requirement: string): number => {
+    // The line of the first string literal with this text that no other entry claimed (for reporting only).
+    for (const literal of [JSON.stringify(requirement), `'${requirement}'`, requirement]) {
+      for (let at = content.indexOf(literal); at >= 0; at = content.indexOf(literal, at + 1)) {
+        if (!used.has(at)) { used.add(at); return lineOf(content, at) }
+      }
+    }
+    return 0
+  }
+  const take = (list: unknown, section: string): void => {
+    if (!Array.isArray(list)) return
+    for (const item of list) {
+      if (typeof item === 'string') fromRequirement(item, file, section, locate(item), out)
+    }
+  }
+  const table = (x: unknown): Record<string, unknown> | null => (typeof x === 'object' && x !== null && !Array.isArray(x) ? x as Record<string, unknown> : null)
+  const buildSystem = table(data['build-system'])
+  const project = table(data.project)
+  if (project !== null) {
+    take(project.dependencies, 'project.dependencies')
+    const optional = table(project['optional-dependencies'])
+    if (optional !== null) for (const [extra, list] of Object.entries(optional)) take(list, `project.optional-dependencies.${extra}`)
+  }
+  const groups = table(data['dependency-groups'])
+  if (groups !== null) for (const [group, list] of Object.entries(groups)) take(list, `dependency-groups.${group}`)
+  if (buildSystem !== null) take(buildSystem.requires, 'build-system.requires')
+  return out
+}
+
+const NPM_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'] as const
+
+/** package.json: the four dependency sections; npm: aliases are audited under the real name. */
+export function readPackageJson (content: string, file: string): ManifestEntries {
+  const out: ManifestEntries = { declared: [], skipped: [] }
+  const data = JSON.parse(content) as Record<string, unknown>
+  for (const section of NPM_SECTIONS) {
+    const deps = data[section]
+    if (typeof deps !== 'object' || deps === null || Array.isArray(deps)) continue
+    for (const [key, value] of Object.entries(deps as Record<string, unknown>)) {
+      const keyAt = content.indexOf(JSON.stringify(key))
+      const line = lineOf(content, keyAt)
+      if (typeof value !== 'string') {
+        out.skipped.push({ file, section, line, text: `${key}: ${JSON.stringify(value)}`, reason: 'not a string' })
+        continue
+      }
+      const text = `"${key}": ${JSON.stringify(value)}`
+      let name = key
+      let range = value
+      let prefix = ''
+      const alias = /^npm:((?:@[^/@\s]+\/)?[^/@\s]+)(?:@(.*))?$/.exec(value)
+      if (alias !== null) {
+        name = alias[1] as string
+        range = alias[2] ?? ''
+        prefix = `npm:${name}@`
+        if (alias[2] === undefined) {
+          out.skipped.push({ file, section, line, text, reason: 'an alias without a range follows the latest tag' })
+          continue
+        }
+      }
+      if (semver.validRange(range) === null) {
+        out.skipped.push({ file, section, line, text, reason: 'not a registry version range (tag, URL, git, file, workspace)' })
+        continue
+      }
+      out.declared.push({
+        ecosystem: 'npm',
+        name,
+        range,
+        file,
+        section,
+        line,
+        text,
+        withRange: (r) => `"${key}": ${JSON.stringify(prefix + r)}`
+      })
+    }
+  }
+  return out
+}
+
+export function readManifest (content: string, file: string): ManifestEntries {
+  const base = file.replace(/^.*[\\/]/, '')
+  if (base === 'package.json') return readPackageJson(content, file)
+  if (base === 'pyproject.toml') return readPyproject(content, file)
+  if (/\.(txt|in)$/.test(base)) return readRequirementsTxt(content, file)
+  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml or a requirements .txt/.in file)`)
+}

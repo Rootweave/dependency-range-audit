@@ -1,0 +1,121 @@
+// Published versions from the registries and advisories from the OSV API, fetched once per package and run.
+import type { PublishedVersion } from './ecosystems.js'
+import type { OsvRecord } from './osv.js'
+
+export interface Sources {
+  versions: (ecosystem: 'PyPI' | 'npm', name: string) => Promise<PublishedVersion[]>
+  advisories: (ecosystem: 'PyPI' | 'npm', name: string) => Promise<OsvRecord[]>
+}
+
+export class SourceError extends Error {
+  override name = 'SourceError'
+}
+
+const USER_AGENT = 'dependency-range-audit (https://github.com/Rootweave/dependency-range-audit)'
+
+type Fetch = typeof fetch
+
+async function getJson (fetchFn: Fetch, url: string, init: RequestInit = {}, notFound: unknown = undefined): Promise<unknown> {
+  let lastError: unknown
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetchFn(url, {
+        ...init,
+        headers: { 'User-Agent': USER_AGENT, Accept: 'application/json', ...(init.headers as Record<string, string> | undefined) },
+        signal: AbortSignal.timeout(60_000)
+      })
+      if (response.status === 404 && notFound !== undefined) return notFound
+      if (response.status === 429 || response.status >= 500) {
+        lastError = new SourceError(`${url}: HTTP ${response.status}`)
+        await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt))
+        continue
+      }
+      if (!response.ok) throw new SourceError(`${url}: HTTP ${response.status}`)
+      return await response.json()
+    } catch (error) {
+      if (error instanceof SourceError) throw error
+      lastError = error
+      await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt))
+    }
+  }
+  throw new SourceError(`${url}: ${String(lastError)}`)
+}
+
+const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
+
+/** PyPI's JSON API: a release is yanked if all its files are; a release without files is not installable. */
+export function pypiVersions (data: unknown): PublishedVersion[] {
+  if (!isObject(data) || !isObject(data.releases)) throw new SourceError('unexpected PyPI response')
+  const out: PublishedVersion[] = []
+  for (const [version, files] of Object.entries(data.releases)) {
+    if (!Array.isArray(files) || files.length === 0) continue
+    out.push({ version, yanked: files.every((f) => isObject(f) && f.yanked === true) })
+  }
+  return out
+}
+
+/** npm's abbreviated metadata ("corgi"). */
+export function npmVersions (data: unknown): PublishedVersion[] {
+  if (!isObject(data) || !isObject(data.versions)) throw new SourceError('unexpected npm registry response')
+  return Object.entries(data.versions).map(([version, meta]) => ({
+    version,
+    deprecated: isObject(meta) && typeof meta.deprecated === 'string' && meta.deprecated !== ''
+  }))
+}
+
+export interface OnlineOptions {
+  fetch?: Fetch
+  osvApi?: string
+  pypi?: string
+  npmRegistry?: string
+}
+
+export function onlineSources (options: OnlineOptions = {}): Sources {
+  const fetchFn = options.fetch ?? fetch
+  const osvApi = options.osvApi ?? 'https://api.osv.dev'
+  const pypi = options.pypi ?? 'https://pypi.org'
+  const npmRegistry = options.npmRegistry ?? 'https://registry.npmjs.org'
+  const versionCache = new Map<string, Promise<PublishedVersion[]>>()
+  const advisoryCache = new Map<string, Promise<OsvRecord[]>>()
+  return {
+    versions (ecosystem, name) {
+      const key = `${ecosystem}\0${name}`
+      let p = versionCache.get(key)
+      if (p === undefined) {
+        p = ecosystem === 'PyPI'
+          ? getJson(fetchFn, `${pypi}/pypi/${encodeURIComponent(name)}/json`, {}, null).then((d) => (d === null ? [] : pypiVersions(d)))
+          : getJson(fetchFn, `${npmRegistry}/${name.startsWith('@') ? '@' + encodeURIComponent(name.slice(1)) : encodeURIComponent(name)}`,
+            { headers: { Accept: 'application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8' } }, null)
+            .then((d) => (d === null ? [] : npmVersions(d)))
+        versionCache.set(key, p)
+      }
+      return p
+    },
+    advisories (ecosystem, name) {
+      const key = `${ecosystem}\0${name}`
+      let p = advisoryCache.get(key)
+      if (p === undefined) {
+        p = (async () => {
+          const records: OsvRecord[] = []
+          let pageToken: string | undefined
+          for (let page = 0; page < 100; page++) {
+            const body: Record<string, unknown> = { package: { ecosystem, name } }
+            if (pageToken !== undefined) body.page_token = pageToken
+            const data = await getJson(fetchFn, `${osvApi}/v1/query`, {
+              method: 'POST',
+              body: JSON.stringify(body),
+              headers: { 'Content-Type': 'application/json' }
+            })
+            if (!isObject(data)) throw new SourceError('unexpected OSV response')
+            if (Array.isArray(data.vulns)) records.push(...(data.vulns as OsvRecord[]))
+            pageToken = typeof data.next_page_token === 'string' && data.next_page_token !== '' ? data.next_page_token : undefined
+            if (pageToken === undefined) return records
+          }
+          throw new SourceError(`OSV: too many pages for ${ecosystem} ${name}`)
+        })()
+        advisoryCache.set(key, p)
+      }
+      return p
+    }
+  }
+}
