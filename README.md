@@ -266,6 +266,10 @@ npm install
 npm test
 node dist/cli.js path/to/requirements.txt
 node scripts/differential-cargo/check.mjs 5000 1
+node scripts/differential-gem/check.mjs path/to/ruby 5000 1          # Ruby with RubyGems 3.6
+dotnet build -c Release scripts/differential-nuget/oracle            # .NET 9 SDK
+node scripts/differential-nuget/check.mjs path/to/dotnet 5000 1
+node scripts/compare-osv-api/compare.mjs PyPI:django npm:lodash      # against osv.dev's API
 uv run --no-project --with packaging==26.4 python -I scripts/differential-pypi/generate.py cases.json 30000 1
 node scripts/differential-pypi/check.mjs cases.json
 ```
