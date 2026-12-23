@@ -5,7 +5,7 @@ import { parseRequirement } from './pypi/requirement.js'
 import { ecosystems } from './ecosystems.js'
 
 export interface Declared {
-  ecosystem: 'PyPI' | 'npm' | 'crates.io' | 'Packagist'
+  ecosystem: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems'
   /** The registry name. */
   name: string
   /** The range in the ecosystem's syntax ("" for any version). */
@@ -374,12 +374,119 @@ export function readComposerJson (content: string, file: string): ManifestEntrie
   return out
 }
 
+/** A Ruby string literal ('...' or "...") at `at`: its value and end, or null (interpolation counts as null). */
+function rubyString (text: string, at: number): { value: string, end: number } | null {
+  const q = text[at]
+  if (q !== '"' && q !== "'") return null
+  let i = at + 1
+  let value = ''
+  while (i < text.length && text[i] !== q) {
+    if (text[i] === '\\') return null
+    if (q === '"' && text[i] === '#' && text[i + 1] === '{') return null
+    value += text[i]
+    i++
+  }
+  return i < text.length ? { value, end: i + 1 } : null
+}
+
+/** The line without a trailing comment (a '#' outside string literals). */
+function rubyCode (line: string): string {
+  let quote: string | null = null
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i] as string
+    if (quote !== null) {
+      if (c === '\\') i++
+      else if (c === quote) quote = null
+    } else if (c === '"' || c === "'") quote = c
+    else if (c === '#') return line.slice(0, i)
+  }
+  return line
+}
+
+const GEM_CALL = /^(\s*)(gem|\w+\.add_dependency|\w+\.add_runtime_dependency|\w+\.add_development_dependency)\b(\s*\(?\s*)/
+
+/** Gemfile (gem "name", "~> 1.2", ...) and *.gemspec (spec.add_dependency "name", "~> 1.2"): literal arguments. */
+export function readGemfile (content: string, file: string): ManifestEntries {
+  const out: ManifestEntries = { declared: [], skipped: [] }
+  const gemspec = file.endsWith('.gemspec')
+  content.split(/\r?\n/).forEach((raw, index) => {
+    const line = index + 1
+    const code = rubyCode(raw).trimEnd()
+    const call = GEM_CALL.exec(code)
+    if (call === null) return
+    const method = call[2] as string
+    if (gemspec === (method === 'gem')) return
+    const section = method === 'gem' ? 'gems' : method.replace(/^\w+\./, '')
+    const text = code.trim()
+    const skip = (reason: string): void => { out.skipped.push({ file, section, line, text, reason }) }
+    let i = (call[0] as string).length
+    const name = rubyString(code, i)
+    if (name === null) { skip('the gem name is not a plain string literal'); return }
+    i = name.end
+    const argsStart = i
+    let argsEnd = i
+    const requirements: string[] = []
+    for (;;) {
+      let j = i
+      while (code[j] === ' ' || code[j] === '\t') j++
+      if (code[j] !== ',') break
+      j++
+      while (code[j] === ' ' || code[j] === '\t') j++
+      if (code[j] === '[') {
+        // An array of requirement strings.
+        let k = j + 1
+        const list: string[] = []
+        for (;;) {
+          while (code[k] === ' ' || code[k] === ',') k++
+          if (code[k] === ']') break
+          const s = rubyString(code, k)
+          if (s === null) { skip('a requirement is not a plain string literal'); return }
+          list.push(s.value)
+          k = s.end
+        }
+        requirements.push(...list)
+        i = argsEnd = k + 1
+        continue
+      }
+      const s = rubyString(code, j)
+      if (s === null) break
+      requirements.push(s.value)
+      i = argsEnd = s.end
+    }
+    const rest = code.slice(argsEnd)
+    // After the requirements only options (key: value, :key => value) may follow.
+    const next = /^\s*,\s*(\S)/.exec(rest)
+    if (next !== null && !/^\s*,\s*(\w+:(?!:)|:\w+\s*=>)/.test(rest)) { skip('a requirement is not a plain string literal'); return }
+    if (/\b(path|git|github|gitlab|bitbucket|source)\s*:|:(path|git|github|source)\s*=>/.test(rest)) {
+      skip('not from rubygems.org (path, git or source option)')
+      return
+    }
+    if (rest.trim().endsWith(',')) { skip('continues on the next line'); return }
+    const range = requirements.join(', ')
+    if (!ecosystems.RubyGems.isValidRange(range)) { skip('not a valid RubyGems requirement'); return }
+    const prefix = code.slice(code.length - code.trimStart().length, argsStart)
+    const q = code[(call[0] as string).length] as string
+    out.declared.push({
+      ecosystem: 'RubyGems',
+      name: name.value,
+      range,
+      file,
+      section,
+      line,
+      text,
+      withRange: (r) => prefix + r.split(', ').filter((x) => x !== '').map((x) => `, ${q}${x}${q}`).join('') + rest
+    })
+  })
+  return out
+}
+
 export function readManifest (content: string, file: string): ManifestEntries {
   const base = file.replace(/^.*[\\/]/, '')
   if (base === 'Cargo.toml') return readCargoToml(content, file)
   if (base === 'composer.json') return readComposerJson(content, file)
+  if (base === 'Gemfile' || base === 'gems.rb' || base.endsWith('.gemspec')) return readGemfile(content, file)
   if (base === 'package.json') return readPackageJson(content, file)
   if (base === 'pyproject.toml') return readPyproject(content, file)
   if (/\.(txt|in)$/.test(base)) return readRequirementsTxt(content, file)
-  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml, Cargo.toml, composer.json or a requirements .txt/.in file)`)
+  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml, Cargo.toml, composer.json, Gemfile, *.gemspec or a requirements .txt/.in file)`)
 }

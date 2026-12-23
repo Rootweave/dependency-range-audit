@@ -52,7 +52,7 @@ test('package.json', () => {
   assert.deepEqual(declared.map((d) => [d.section, d.name, d.range]), [['dependencies', 'lodash', '^4.17.0'], ['dependencies', 'ws', '^7.0.0'], ['devDependencies', '@scope/p', '~1.2']])
   assert.equal(declared[1].withRange('^7.5.10'), '"ws": "npm:ws@^7.5.10"')
   assert.equal(skipped.length, 3)
-  assert.throws(() => readManifest('', 'Gemfile'))
+  assert.throws(() => readManifest('', 'build.gradle'))
 })
 
 test('review 1, F3 and F6: comment lines end continuations; attached option values', () => {
@@ -118,4 +118,24 @@ test('composer.json and Packagist metadata', async () => {
   assert.equal(skipped.length, 3)
   const minified = { minified: 'composer/2.0', packages: { 'v/p': [{ name: 'v/p', version: '2.0.0', require: { php: '>=8' } }, { version: '1.0.0', require: '__unset' }] } }
   assert.deepEqual(packagistVersions(minified, 'v/p').map((v) => v.version), ['2.0.0', '1.0.0'])
+})
+
+test('Gemfile and gemspec', async () => {
+  const { readGemfile } = await import('../dist/index.js')
+  const gemfile = readGemfile([
+    'source "https://rubygems.org"',
+    'gem "rails", "~> 7.0", ">= 7.0.4" # web',
+    "gem 'rack', ['>= 2', '< 4'], require: false",
+    'gem "devise"',
+    'gem "mine", path: "../mine"',
+    'gem "dyn", VERSION',
+    'gem "x", "#{v}"',
+    '  gem "puma", ">= 4.3"'
+  ].join('\n'), 'Gemfile')
+  assert.deepEqual(gemfile.declared.map((d) => [d.name, d.range, d.line]), [['rails', '~> 7.0, >= 7.0.4', 2], ['rack', '>= 2, < 4', 3], ['devise', '', 4], ['puma', '>= 4.3', 8]])
+  assert.equal(gemfile.declared[0].withRange('~> 7.0, >= 7.1.5'), 'gem "rails", "~> 7.0", ">= 7.1.5"')
+  assert.equal(gemfile.declared[1].withRange('>= 3'), "gem 'rack', '>= 3', require: false")
+  assert.deepEqual(gemfile.skipped.map((s) => s.reason), ['not from rubygems.org (path, git or source option)', 'a requirement is not a plain string literal', 'a requirement is not a plain string literal'])
+  const spec = readGemfile('Gem::Specification.new do |spec|\n  spec.add_dependency "a", "~> 1.0"\n  spec.add_development_dependency("b", ">= 2")\nend\n', 'x.gemspec')
+  assert.deepEqual(spec.declared.map((d) => [d.section, d.name, d.range]), [['add_dependency', 'a', '~> 1.0'], ['add_development_dependency', 'b', '>= 2']])
 })

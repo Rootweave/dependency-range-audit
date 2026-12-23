@@ -170,3 +170,16 @@ test('Packagist: Composer constraints keep their form; only stable releases are 
   assert.equal(floor('^1.0 || ^2.0').rewritten, '^1.2.5 || ^2.0')
   assert.equal(floor('~1.0').rewritten, '^1.2.5', '~1.0 is >=1.0 <2.0; ~1.2.5 would be <1.3')
 })
+
+test('RubyGems: requirements gain or replace a ">=" requirement; pre-releases only when named', async () => {
+  const { rubygems } = await import('../dist/index.js')
+  const versions = pub('1.0.0', '1.2.0', '1.2.5', '1.3.0.rc1', '1.3.0', '2.0.0')
+  const records = [record('A', 'RubyGems', 'g', [{ introduced: '0' }, { fixed: '1.2.5' }])]
+  const floor = (range) => auditRange(rubygems, 'g', range, versions, records)
+  assert.deepEqual(floor('~> 1.0').admitted, ['1.0.0', '1.2.0', '1.2.5', '1.3.0'])
+  assert.equal(floor('~> 1.0').rewritten, '~> 1.0, >= 1.2.5')
+  assert.equal(floor('>= 1.0, < 2').rewritten, '>= 1.2.5, < 2')
+  assert.equal(floor('').rewritten, '>= 1.2.5')
+  assert.equal(floor('~> 1.2.0').rewritten, '~> 1.2.0, >= 1.2.5')
+  assert.equal(floor('= 1.2.0').status, 'no-safe-version')
+})

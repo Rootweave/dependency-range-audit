@@ -35,7 +35,7 @@ from the registry's published versions and the
 
 Supported: PyPI (`pyproject.toml`, pip requirements files), npm
 (`package.json`), crates.io (`Cargo.toml`) and, after 0.1.0, Packagist
-(`composer.json`). Planned: RubyGems.
+(`composer.json`) and RubyGems (`Gemfile`, `*.gemspec`).
 
 ## What is verified
 
@@ -57,6 +57,9 @@ Supported: PyPI (`pyproject.toml`, pip requirements files), npm
   rejected here; `test/composer`). Versions are compared with a port of
   PHP's `version_compare` tested in
   [@rootweave/vers-ranges](https://github.com/Rootweave/vers-ranges-js).
+- RubyGems requirements and versions (`src/rubygems`): requirement parsing,
+  `satisfied_by?`, `prerelease?` and version order agree with RubyGems 3.6.9
+  (Ruby 3.4.13) on 15,000 random cases (`scripts/differential-gem`).
 - OSV evaluation: for every published version of 11 packages (Django,
   requests, Jinja2, PyYAML, urllib3, Pillow, lodash, minimist, axios,
   express, ws; 1,697 versions) and 8 crates (tokio, hyper, openssl, time,
@@ -64,7 +67,9 @@ Supported: PyPI (`pyproject.toml`, pip requirements files), npm
   and the ones osv.dev's API returns for the version are the same: 45,005
   of 45,005 and 6,441 of 6,441 (version, advisory) pairs; for 7 Packagist
   packages (Guzzle, symfony/http-foundation, Twig, laravel/framework,
-  league/commonmark, PHPUnit, Monolog; 3,743 versions), 53,919 of 53,919
+  league/commonmark, PHPUnit, Monolog; 3,743 versions), 53,919 of 53,919;
+  for 7 gems (nokogiri, rack, devise, puma, actionpack, activerecord,
+  rails-html-sanitizer; 1,820 versions), 28,635 of 28,635
   (`scripts/compare-osv-api`, 2026-12-23).
 - A first run on real declarations (`scripts/corpus`, 2026-12-23): the
   `Requires-Dist` of the 300 most downloaded PyPI projects (2,436 ranges),
@@ -156,7 +161,10 @@ requirements.txt:3 [requirements] requests>=2.20
   Cargo (yanked crates are not admitted, as Cargo does not pick them for a
   new resolution), composer/semver's matching of normalized versions for
   Packagist (stable releases only, Composer's default minimum-stability for
-  the consumers of a library).
+  the consumers of a library), `Gem::Requirement#satisfied_by?` for
+  RubyGems (pre-releases only if a requirement names one, as Bundler does).
+  Gemfile and gemspec declarations are read when their arguments are string
+  literals on one line; others are listed as skipped.
 - The *smallest safe lower bound* is the smallest admitted version above
   every known-vulnerable admitted version, for all advisories together. If
   the newest admitted version is vulnerable, no lower bound helps; the

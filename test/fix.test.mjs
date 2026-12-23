@@ -72,3 +72,9 @@ test('composer.json', async () => {
   const r = await fix(content, 'composer.json')
   assert.equal(r.content, '{\n    "require": {\n        "php": ">=8.1",\n        "v/p": "^2.0"\n    }\n}\n')
 })
+
+test('Gemfile: requirements and options, comments kept; another gem with the same text is not touched', async () => {
+  const content = 'gem "pkg", ">= 1.0", require: false # note\n# gem "pkg", ">= 1.0"\n'
+  const r = await fix(content, 'Gemfile')
+  assert.equal(r.content, 'gem "pkg", ">= 2.0.0", require: false # note\n# gem "pkg", ">= 1.0"\n')
+})

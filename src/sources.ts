@@ -7,7 +7,7 @@ export interface Sources {
   advisories: (ecosystem: Ecosystem, name: string) => Promise<OsvRecord[]>
 }
 
-export type Ecosystem = 'PyPI' | 'npm' | 'crates.io' | 'Packagist'
+export type Ecosystem = 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems'
 
 export class SourceError extends Error {
   override name = 'SourceError'
@@ -118,6 +118,19 @@ export function packagistVersions (data: unknown, name: string): PublishedVersio
   return out
 }
 
+/** rubygems.org's versions API (one entry per version and platform; yanked versions are not listed). */
+export function rubygemsVersions (data: unknown): PublishedVersion[] {
+  if (!Array.isArray(data)) throw new SourceError('unexpected rubygems.org response')
+  const seen = new Set<string>()
+  const out: PublishedVersion[] = []
+  for (const entry of data) {
+    if (!isObject(entry) || typeof entry.number !== 'string' || seen.has(entry.number)) continue
+    seen.add(entry.number)
+    out.push({ version: entry.number })
+  }
+  return out
+}
+
 /** The crates.io sparse index: one JSON object per line, with `vers` and `yanked`. */
 export function cratesVersions (text: string): PublishedVersion[] {
   const out: PublishedVersion[] = []
@@ -145,6 +158,7 @@ export interface OnlineOptions {
   npmRegistry?: string
   cratesIndex?: string
   packagist?: string
+  rubygems?: string
 }
 
 export function onlineSources (options: OnlineOptions = {}): Sources {
@@ -154,6 +168,7 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
   const npmRegistry = options.npmRegistry ?? 'https://registry.npmjs.org'
   const cratesIndex = options.cratesIndex ?? 'https://index.crates.io'
   const packagistRepo = options.packagist ?? 'https://repo.packagist.org'
+  const rubygemsApi = options.rubygems ?? 'https://rubygems.org'
   const versionCache = new Map<string, Promise<PublishedVersion[]>>()
   const advisoryCache = new Map<string, Promise<OsvRecord[]>>()
   return {
@@ -161,7 +176,9 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
       const key = `${ecosystem}\0${name}`
       let p = versionCache.get(key)
       if (p === undefined) {
-        p = ecosystem === 'Packagist'
+        p = ecosystem === 'RubyGems'
+          ? getJson(fetchFn, `${rubygemsApi}/api/v1/versions/${encodeURIComponent(name)}.json`, {}, null).then((d) => (d === null ? [] : rubygemsVersions(d)))
+          : ecosystem === 'Packagist'
           ? getJson(fetchFn, `${packagistRepo}/p2/${name.toLowerCase().split('/').map(encodeURIComponent).join('/')}.json`, {}, null).then((d) => (d === null ? [] : packagistVersions(d, name.toLowerCase())))
           : ecosystem === 'crates.io'
           ? getText(fetchFn, `${cratesIndex}/${cratesIndexPath(name).split('/').map(encodeURIComponent).join('/')}`).then((t) => (t === null ? [] : cratesVersions(t)))

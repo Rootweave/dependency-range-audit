@@ -4,6 +4,8 @@
 
 - Packagist: `composer.json` (require, require-dev), Composer constraints
   ported from composer/semver, Packagist metadata, rewrites and `--fix`.
+- RubyGems: `Gemfile` and `*.gemspec` (literal arguments), `Gem::Requirement`
+  semantics, rubygems.org versions, rewrites (`"~> 2.0", ">= 2.2.26"`) and `--fix`.
 
 ## 0.1.0 (2026-12-23)
 

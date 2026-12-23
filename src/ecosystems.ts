@@ -3,6 +3,8 @@ import semver from 'semver'
 import { filterVersions, isPinned, namesPrerelease, parseSpecifiers, type Clause } from './pypi/specifier.js'
 import { compareParsed, compareVersions as comparePep440, isPrerelease, parseVersion } from './pypi/version.js'
 import { normalizeName as normalizePypiName } from './pypi/requirement.js'
+import { gemRequirementPrerelease, gemSatisfiedBy, parseGemRequirement, type GemComparator } from './rubygems/requirement.js'
+import { compareGemVersions, gemSegments, isGemPrerelease, isValidGemVersion } from './rubygems/version.js'
 import { parseConstraints as parseComposer, parseStability, satisfiesNormalized, type ConstraintSet } from './composer/constraint.js'
 import { normalizeComposer, phpTrim, phpVersionCompare, stripV } from './composer/version.js'
 import { compareVersions as compareCargo, isValidVersion as isValidCargo, matches as cargoMatches, parseReq as parseCargoReq, parseVersion as parseCargoVersion, type Comparator as CargoComparator } from './cargo/semver.js'
@@ -20,7 +22,7 @@ export interface PublishedVersion {
 
 export interface Ecosystem {
   /** The OSV ecosystem name. */
-  osv: 'PyPI' | 'npm' | 'crates.io' | 'Packagist'
+  osv: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems'
   normalizeName: (name: string) => string
   isValid: (version: string) => boolean
   compare: (a: string, b: string) => number
@@ -423,4 +425,81 @@ export const packagist: Ecosystem = {
   raiseFloor: composerRaiseFloor
 }
 
-export const ecosystems = { PyPI: pypi, npm, 'crates.io': cargo, Packagist: packagist } as const
+// --- RubyGems ---
+
+/** A RubyGems range is the list of requirement strings, joined with ", " (as Gem::Requirement#to_s writes it). */
+export const splitGemRange = (range: string): string[] => range.split(',').map((r) => r.trim()).filter((r) => r !== '')
+
+function gemAdmits (req: GemComparator[], version: string): boolean {
+  // Bundler leaves pre-releases out unless the requirement names one.
+  return gemSatisfiedBy(req, version) && (!isGemPrerelease(version) || gemRequirementPrerelease(req))
+}
+
+function gemAdmitted (range: string, published: PublishedVersion[]): string[] {
+  const req = parseGemRequirement(splitGemRange(range))
+  const unique = [...new Set(published.map((p) => p.version))].filter(isValidGemVersion)
+  return sortAscending(rubygems, unique.filter((v) => gemAdmits(req, v)))
+}
+
+function gemProbe (reqs: GemComparator[][], floor: string, published: PublishedVersion[]): string[] {
+  const out = new Set<string>(published.map((p) => p.version).filter(isValidGemVersion))
+  const bases = [floor, ...reqs.flat().map((c) => c.version)]
+  for (const base of bases) {
+    const nums = gemSegments(base).filter((x): x is bigint => typeof x === 'bigint')
+    out.add(nums.join('.'))
+    for (let i = 0; i < nums.length + 1; i++) {
+      for (const d of [-1n, 1n]) {
+        const q = [...nums, 0n].slice(0, Math.max(nums.length, i + 1))
+        q[i] = (q[i] as bigint) + d
+        if ((q[i] as bigint) < 0n) continue
+        const v = q.slice(0, i + 1).join('.')
+        out.add(v)
+        out.add(`${v}.0.1`)
+        out.add(`${v}.a`)
+      }
+    }
+  }
+  return [...out]
+}
+
+function gemRaiseFloor (range: string, floor: string, published: PublishedVersion[]): string | null {
+  if (!isValidGemVersion(floor) || isGemPrerelease(floor)) return null
+  const parts = splitGemRange(range)
+  let original: GemComparator[]
+  try { original = parseGemRequirement(parts) } catch { return null }
+  const candidates: string[][] = []
+  parts.forEach((p, i) => {
+    const op = /^\s*(>=|>)/.exec(p)
+    if (op !== null) candidates.push(parts.map((q, j) => (j === i ? `>= ${floor}` : q)))
+  })
+  candidates.push(parts.length === 0 ? [`>= ${floor}`] : [...parts, `>= ${floor}`])
+  for (const c of candidates) {
+    let req: GemComparator[]
+    try { req = parseGemRequirement(c) } catch { continue }
+    if (gemRequirementPrerelease(req) !== gemRequirementPrerelease(original)) continue
+    const ok = gemProbe([original, req], floor, published).every((v) => gemAdmits(req, v) === (gemAdmits(original, v) && compareGemVersions(v, floor) >= 0))
+    if (ok) return c.join(', ')
+  }
+  return null
+}
+
+export const rubygems: Ecosystem = {
+  osv: 'RubyGems',
+  normalizeName: (name) => name,
+  isValid: isValidGemVersion,
+  compare: compareGemVersions,
+  same: (a, b) => isValidGemVersion(a) && isValidGemVersion(b) && compareGemVersions(a, b) === 0,
+  isPrerelease: isGemPrerelease,
+  isValidRange: (range) => {
+    try { parseGemRequirement(splitGemRange(range)); return true } catch { return false }
+  },
+  series: (v) => {
+    if (!isValidGemVersion(v)) return v
+    const nums = gemSegments(v).filter((x) => typeof x === 'bigint')
+    return [...nums, 0n].slice(0, 2).join('.')
+  },
+  admitted: gemAdmitted,
+  raiseFloor: gemRaiseFloor
+}
+
+export const ecosystems = { PyPI: pypi, npm, 'crates.io': cargo, Packagist: packagist, RubyGems: rubygems } as const
