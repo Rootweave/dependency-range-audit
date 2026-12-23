@@ -211,3 +211,17 @@ test('review 5: ">" in attributes, case-insensitive attributes, VersionOverride 
   assert.deepEqual(declared.map((d) => [d.name, d.range]), [['A', '1.0.0'], ['B', '2.0.0'], ['C', '3.1.0'], ['D', '4.0.0']])
   assert.equal(skipped.length, 1)
 })
+
+test('Pipfile', async () => {
+  const { readPipfile } = await import('../dist/index.js')
+  const { declared, skipped } = readPipfile([
+    '[[source]]', 'url = "https://pypi.org/simple"', 'name = "pypi"',
+    '[packages]', 'requests = ">=2.20"', 'flask = "*"', 'django = {version = "~=4.2", extras = ["bcrypt"]}', 'mine = {path = "."}',
+    '[dev-packages]', 'pytest = "==7.0.0"',
+    '[requires]', 'python_version = "3.12"'
+  ].join('\n'), 'Pipfile')
+  assert.deepEqual(declared.map((d) => [d.section, d.name, d.range, d.line]), [['packages', 'requests', '>=2.20', 5], ['packages', 'flask', '', 6], ['packages', 'django', '~=4.2', 7], ['dev-packages', 'pytest', '==7.0.0', 10]])
+  assert.equal(declared[1].withRange('>=3.0'), 'flask = ">=3.0"')
+  assert.equal(declared[2].withRange('~=4.2,>=4.2.20'), 'django = { version = "~=4.2,>=4.2.20", ... }')
+  assert.equal(skipped.length, 1)
+})

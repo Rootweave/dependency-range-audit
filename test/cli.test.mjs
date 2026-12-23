@@ -46,3 +46,21 @@ test('errors: unknown options, unreadable or unknown manifests, nothing to audit
   assert.equal((await run({ 'build.gradle': '' }, ['build.gradle'])).code, 2)
   assert.equal((await run({}, [])).code, 2)
 })
+
+test('a directory argument stands for the manifests in its tree', async () => {
+  const { mkdirSync } = await import('node:fs')
+  const cwd = mkdtempSync(join(tmpdir(), 'dra-tree-'))
+  for (const d of ['repo/app', 'repo/node_modules/x', 'repo/.venv', 'repo/lib']) mkdirSync(join(cwd, d), { recursive: true })
+  writeFileSync(join(cwd, 'repo/app/requirements-dev.txt'), 'pkg>=1.0\n')
+  writeFileSync(join(cwd, 'repo/node_modules/x/package.json'), '{"dependencies": {"p": "^1.0.0"}}')
+  writeFileSync(join(cwd, 'repo/.venv/pyproject.toml'), '[project]\ndependencies = ["pkg>=1.0"]\n')
+  writeFileSync(join(cwd, 'repo/lib/Pipfile'), '[packages]\npkg = "*"\n')
+  writeFileSync(join(cwd, 'repo/README.md'), '')
+  const { findManifests } = await import('../dist/index.js')
+  assert.deepEqual(findManifests(join(cwd, 'repo'), 'repo'), ['repo/app/requirements-dev.txt', 'repo/lib/Pipfile'])
+  const out = []
+  const code = await runCli(['--fix', 'repo'], { sources, cwd, out: (l) => out.push(l), err: () => {} })
+  assert.equal(code, 1)
+  assert.equal(readFileSync(join(cwd, 'repo/lib/Pipfile'), 'utf8'), '[packages]\npkg = ">=2.0.0"\n')
+  assert.equal(readFileSync(join(cwd, 'repo/app/requirements-dev.txt'), 'utf8'), 'pkg>=2.0.0\n')
+})

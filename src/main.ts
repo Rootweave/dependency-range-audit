@@ -1,17 +1,19 @@
 // The command line: dependency-range-audit [--json | --sarif] [--fix] [MANIFEST ...]
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { applyFixes } from './fix.js'
 import { toSarif } from './sarif.js'
 import { readManifest, type Declared, type Skipped } from './manifests.js'
 import { auditDeclared, type Report } from './run.js'
 import { onlineSources, type Sources } from './sources.js'
 
-const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [MANIFEST ...]
+const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [MANIFEST | DIRECTORY ...]
 
 Audits the version ranges declared in package.json, pyproject.toml, pip
 requirements files, Cargo.toml, composer.json, Gemfile, *.gemspec and MSBuild
-project files (*.csproj, Directory.Packages.props) against OSV advisories. Without MANIFEST, uses the ones in the current directory.
+project files (*.csproj, Directory.Packages.props) against OSV advisories. A DIRECTORY stands for the manifests in its tree (without
+node_modules, virtual environments, vendor, target and hidden directories).
+Without arguments, uses the manifests in the current directory.
 Exit status: 0 if no range admits a known-vulnerable version, 1 if one does,
 2 on errors. --fix writes the suggested ranges into the manifests: only
 verified rewrites, and only edits after which the re-read manifest differs in
@@ -59,6 +61,32 @@ function printText (report: Report, out: (line: string) => void): void {
   console.log(`\n${report.findings.length} ranges audited, ${bad} admit known-vulnerable versions, ${report.skipped.length} declarations skipped, ${report.errors.length} errors.`)
 }
 
+const MANIFEST = /^(package\.json|pyproject\.toml|Cargo\.toml|composer\.json|Gemfile|gems\.rb|Directory\.Packages\.props|Pipfile|requirements[\w.-]*\.(txt|in)|.+\.(csproj|fsproj|vbproj|gemspec))$/i
+// Directories of installed or built dependencies, virtual environments and version control.
+const SKIP = new Set(['node_modules', 'bower_components', '.git', '.hg', '.svn', '.venv', 'venv', '.tox', '.nox', '__pycache__',
+  'site-packages', 'vendor', 'target', 'dist', 'build', 'bin', 'obj', '.next', '.cache', '.gradle', '.idea', '.vscode'])
+
+/** The manifests in a directory tree (not following symbolic links), as paths that start with `dir`. */
+export function findManifests (root: string, dir: string, limit = 10_000): string[] {
+  const out: string[] = []
+  const walk = (rel: string): void => {
+    let entries: string[]
+    try { entries = readdirSync(join(root, rel)).sort() } catch { return }
+    for (const name of entries) {
+      if (out.length >= limit) return
+      const path = rel === '' ? name : `${rel}/${name}`
+      let stat
+      try { stat = lstatSync(join(root, path)) } catch { continue }
+      if (stat.isSymbolicLink()) continue
+      if (stat.isDirectory()) {
+        if (!SKIP.has(name) && !name.startsWith('.')) walk(path)
+      } else if (stat.isFile() && MANIFEST.test(name)) out.push(path)
+    }
+  }
+  walk('')
+  return out.map((p) => (dir === '.' ? p : `${dir.replace(/[\\/]+$/, '')}/${p}`))
+}
+
 export interface CliOptions {
   sources?: Sources
   /** The directory manifests are found in and relative paths are resolved against. */
@@ -82,8 +110,21 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
     else if (arg === '--fix') fix = true
     else if (arg === '-h' || arg === '--help') { console.log(USAGE); return 0 } else if (arg.startsWith('-')) { console.error(`unknown option ${arg}\n${USAGE}`); return 2 } else files.push(arg)
   }
+  // A directory argument stands for the manifests in its tree.
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i] as string
+    let isDir = false
+    try { isDir = statSync(at(f)).isDirectory() } catch {}
+    if (isDir) {
+      const found = findManifests(at(f), f)
+      files.splice(i, 1, ...found)
+      i += found.length - 1
+      if (found.length === 0) console.error(`${f}: no manifest found`)
+    }
+  }
+  if (files.length === 0 && argv.some((a) => !a.startsWith('-'))) return 2
   if (files.length === 0) {
-    for (const f of ['package.json', 'pyproject.toml', 'requirements.txt', 'Cargo.toml', 'composer.json', 'Gemfile', 'Directory.Packages.props']) if (existsSync(at(f))) files.push(f)
+    for (const f of ['package.json', 'pyproject.toml', 'requirements.txt', 'Pipfile', 'Cargo.toml', 'composer.json', 'Gemfile', 'Directory.Packages.props']) if (existsSync(at(f))) files.push(f)
     for (const f of readdirSync(cwd)) if (/\.(cs|fs|vb)proj$|\.gemspec$/i.test(f)) files.push(f)
     if (files.length === 0) { console.error(`no manifest found in the current directory\n${USAGE}`); return 2 }
   }

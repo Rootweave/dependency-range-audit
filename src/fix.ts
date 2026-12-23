@@ -41,6 +41,13 @@ function candidates (content: string, file: string, finding: Finding): Edit[] {
     for (const [from, to] of [[`"${range}"`, `"${next}"`], [`'${range}'`, `'${next}'`], [`>${range}<`, `>${next}<`]] as const) {
       for (const at of occurrences(content, from)) edits.push({ start: at, end: at + from.length, replacement: to })
     }
+  } else if (base === 'Pipfile') {
+    // The version string ("*" for any version); verification finds the one of this package.
+    const range = finding.declared.range === '' ? '*' : finding.declared.range
+    const next = finding.audit.rewritten as string
+    for (const [from, to] of [[JSON.stringify(range), JSON.stringify(next)], [`'${range}'`, `'${next}'`]] as const) {
+      for (const at of occurrences(content, from)) edits.push({ start: at, end: at + from.length, replacement: to })
+    }
   } else if (base === 'Cargo.toml') {
     // The version string (a basic or literal TOML string); verification finds the one of this dependency.
     const range = finding.declared.range
@@ -103,7 +110,7 @@ function withoutBom (content: string): string {
 
 function parseDocument (content: string, file: string): unknown {
   const base = baseName(file)
-  if (base === 'pyproject.toml' || base === 'Cargo.toml') return parseToml(withoutBom(content))
+  if (base === 'pyproject.toml' || base === 'Cargo.toml' || base === 'Pipfile') return parseToml(withoutBom(content))
   if (base === 'package.json' || base === 'composer.json') return JSON.parse(withoutBom(content))
   return null
 }

@@ -338,6 +338,48 @@ function cargoLineFinder (content: string): (section: string, key: string) => nu
   }
 }
 
+/** Pipfile (pipenv): every package category ([packages], [dev-packages], custom ones); "*" is any version. */
+export function readPipfile (content: string, file: string): ManifestEntries {
+  const out: ManifestEntries = { declared: [], skipped: [] }
+  const data = parseToml(content) as Record<string, unknown>
+  const lineOf = lineIndex(content)
+  for (const [section, value] of Object.entries(data)) {
+    if (['source', 'requires', 'pipenv', 'scripts'].includes(section)) continue
+    if (typeof value !== 'object' || value === null || Array.isArray(value) || value instanceof Date) continue
+    const sectionAt = content.search(new RegExp(`^\\[${section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]`, 'm'))
+    for (const [key, spec] of Object.entries(value as Record<string, unknown>)) {
+      const keyAt = content.slice(Math.max(sectionAt, 0)).search(new RegExp(`^\\s*["']?${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']?\\s*=`, 'm'))
+      const line = keyAt < 0 ? 0 : lineOf(Math.max(sectionAt, 0) + keyAt)
+      const table = typeof spec === 'object' && spec !== null && !Array.isArray(spec) ? spec as Record<string, unknown> : null
+      const shown = typeof spec === 'string' ? `${key} = ${JSON.stringify(spec)}` : `${key} = { ... }`
+      const skip = (reason: string): void => { out.skipped.push({ file, section, line, text: shown, reason }) }
+      let written: string
+      let format = (v: string): string => `${key} = ${JSON.stringify(v)}`
+      if (typeof spec === 'string') {
+        written = spec
+      } else if (table !== null) {
+        if (['git', 'path', 'file', 'editable'].some((k) => k in table)) { skip('a git, path or file dependency'); continue }
+        if (table.version === undefined) { written = '*' } else if (typeof table.version !== 'string') { skip('the version is not a string'); continue } else written = table.version
+        const more = Object.keys(table).some((k) => k !== 'version') ? ', ...' : ''
+        format = (v) => `${key} = { version = ${JSON.stringify(v)}${more} }`
+      } else { skip('not a string or table'); continue }
+      const range = written.trim() === '*' ? '' : written
+      if (!ecosystems.PyPI.isValidRange(range)) { skip('not a PEP 440 specifier'); continue }
+      out.declared.push({
+        ecosystem: 'PyPI',
+        name: key,
+        range,
+        file,
+        section,
+        line,
+        text: format(written),
+        withRange: (r) => format(r === '' ? '*' : r)
+      })
+    }
+  }
+  return out
+}
+
 /** composer.json: require and require-dev; platform packages (php, ext-*, lib-*, composer-*) are skipped. */
 export function readComposerJson (content: string, file: string): ManifestEntries {
   const out: ManifestEntries = { declared: [], skipped: [] }
@@ -612,10 +654,11 @@ export function readManifest (content: string, file: string): ManifestEntries {
   const base = file.replace(/^.*[\\/]/, '')
   if (base === 'Cargo.toml') return readCargoToml(content, file)
   if (base === 'composer.json') return readComposerJson(content, file)
+  if (base === 'Pipfile') return readPipfile(content, file)
   if (base === 'Gemfile' || base === 'gems.rb' || base.endsWith('.gemspec')) return readGemfile(content, file)
   if (/\.(cs|fs|vb)proj$|\.(props|targets)$/i.test(base)) return readMsbuild(content, file)
   if (base === 'package.json') return readPackageJson(content, file)
   if (base === 'pyproject.toml') return readPyproject(content, file)
   if (/\.(txt|in)$/.test(base)) return readRequirementsTxt(content, file)
-  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml, Cargo.toml, composer.json, Gemfile, *.gemspec, an MSBuild project file or a requirements .txt/.in file)`)
+  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml, Pipfile, Cargo.toml, composer.json, Gemfile, *.gemspec, an MSBuild project file or a requirements .txt/.in file)`)
 }
