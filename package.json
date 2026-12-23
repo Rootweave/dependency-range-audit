@@ -1,0 +1,38 @@
+{
+  "name": "@rootweave/dependency-range-audit",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Audit the version ranges a manifest declares (pyproject.toml, requirements.txt, package.json) against OSV advisories: which known-vulnerable versions each range admits, and the smallest safe lower bound. Not released yet.",
+  "license": "MIT",
+  "author": "Rootweave",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Rootweave/dependency-range-audit.git"
+  },
+  "homepage": "https://github.com/Rootweave/dependency-range-audit#readme",
+  "bugs": "https://github.com/Rootweave/dependency-range-audit/issues",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2"
+  }
+}

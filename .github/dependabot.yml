@@ -1,0 +1,9 @@
+# Version updates for npm dependencies. GitHub Actions are not updated here: the workflows follow the
+# company templates, whose pinned build steps the release service verifies.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 3
