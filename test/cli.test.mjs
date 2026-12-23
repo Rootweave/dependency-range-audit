@@ -64,3 +64,10 @@ test('a directory argument stands for the manifests in its tree', async () => {
   assert.equal(readFileSync(join(cwd, 'repo/lib/Pipfile'), 'utf8'), '[packages]\npkg = ">=2.0.0"\n')
   assert.equal(readFileSync(join(cwd, 'repo/app/requirements-dev.txt'), 'utf8'), 'pkg>=2.0.0\n')
 })
+
+test('review 6: a broken manifest does not stop the others; files given twice are read once', async () => {
+  const r = await run({ 'requirements.txt': 'pkg>=1.0\n', 'pyproject.toml': 'not toml [' }, ['.', 'requirements.txt'])
+  assert.equal(r.code, 2)
+  assert.match(r.err, /pyproject\.toml/)
+  assert.match(r.out, /1 ranges audited/)
+})

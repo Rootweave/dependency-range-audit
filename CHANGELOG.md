@@ -4,7 +4,9 @@
 
 - Poetry: `[tool.poetry]` dependencies, dev-dependencies and groups in
   `pyproject.toml`, with Poetry's constraint syntax (checked against
-  poetry-core); `Pipfile`.
+  poetry-core) and Poetry's selection rules (allow-prereleases, yanked);
+  `Pipfile` (allow_prereleases, bare versions as `==`).
+- An unreadable manifest no longer stops the others from being audited.
 - A directory argument stands for the manifests in its tree.
 - `--sarif`: SARIF 2.1.0 output for code scanning (validated against the
   OASIS schema).

@@ -117,6 +117,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
     try { isDir = statSync(at(f)).isDirectory() } catch {}
     if (isDir) {
       const found = findManifests(at(f), f)
+      if (found.length >= 10_000) console.error(`${f}: stopped after 10,000 manifests`)
       files.splice(i, 1, ...found)
       i += found.length - 1
       if (found.length === 0) console.error(`${f}: no manifest found`)
@@ -131,7 +132,12 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   const declared: Declared[] = []
   const skipped: Skipped[] = []
   const contents = new Map<string, string>()
+  // The same file given twice (or a directory and a file in it) is read once.
+  const seen = new Set<string>()
+  let unreadable = 0
   for (const file of files) {
+    if (seen.has(at(file))) continue
+    seen.add(at(file))
     try {
       const content = readFileSync(at(file), 'utf8')
       contents.set(file, content)
@@ -139,8 +145,9 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
       declared.push(...entries.declared)
       skipped.push(...entries.skipped)
     } catch (error) {
+      // An unreadable manifest is reported, and the others are still audited (exit status 2).
       console.error(`${file}: ${(error as Error).message}`)
-      return 2
+      unreadable++
     }
   }
   const report = await auditDeclared(declared, skipped, options.sources ?? onlineSources())
@@ -156,7 +163,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
       for (const n of result.notApplied) log(`not fixed ${file}:${n.finding.declared.line}: ${n.reason}`)
     }
   }
-  if (report.errors.length > 0) return 2
+  if (report.errors.length > 0 || unreadable > 0) return 2
   return report.findings.some((f) => f.audit.vulnerable.length > 0) ? 1 : 0
 }
 

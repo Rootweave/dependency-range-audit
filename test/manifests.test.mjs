@@ -239,3 +239,22 @@ test('pyproject.toml: Poetry dependencies and groups', async () => {
   ])
   assert.equal(skipped.length, 2)
 })
+
+test('review 6: Poetry 2 with [project], version-less tables, source, allow-prereleases; Pipfile VCS, index, bare versions, allow_prereleases', async () => {
+  const { readPipfile } = await import('../dist/index.js')
+  const p = readPyproject([
+    '[project]', 'name = "x"', 'dependencies = ["foo>=0.5"]',
+    '[tool.poetry.dependencies]', 'foo = { version = ">=1.0", allow-prereleases = true }',
+    '[tool.poetry.group.dev.dependencies]', 'bar = { extras = ["socks"] }', 'baz = { version = "^1.0", source = "private" }', 'qux = { version = "^2.0", allow-prereleases = true }'
+  ].join('\n'), 'pyproject.toml')
+  assert.deepEqual(p.declared.map((d) => [d.section, d.name, d.range, d.context, d.line]), [
+    ['project.dependencies', 'foo', '>=0.5', undefined, 3],
+    ['tool.poetry.group.dev.dependencies', 'bar', '*', undefined, 7],
+    ['tool.poetry.group.dev.dependencies', 'qux', '^2.0', { allowPrereleases: true }, 9]
+  ])
+  assert.deepEqual(p.skipped.map((s) => s.reason), ['Poetry 2 reads [project] dependencies; this entry only adds settings to them', 'from another package source'])
+  const f = readPipfile('[pipenv]\nallow_prereleases = true\n[packages]\na = "1.0"\nb = {hg = "https://x"}\nc = {version = "*", index = "private"}\nd = ">=2"\n', 'Pipfile')
+  assert.deepEqual(f.declared.map((d) => [d.name, d.range, d.context]), [['a', '==1.0', { allowPrereleases: true }], ['d', '>=2', { allowPrereleases: true }]])
+  assert.equal(f.skipped.length, 2)
+  assert.equal(readManifest('pkg>=1\n', 'REQUIREMENTS.TXT').declared.length, 1)
+})

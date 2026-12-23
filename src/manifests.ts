@@ -26,8 +26,8 @@ export interface Declared {
   note?: string
   /** A dialect of the ecosystem's range syntax: Poetry's constraints in pyproject.toml. */
   flavor?: 'poetry'
-  /** What the manifest says beyond the range (composer.json's minimum-stability). */
-  context?: { minimumStability?: string }
+  /** What the manifest says beyond the range (minimum-stability, allow-prereleases). */
+  context?: { minimumStability?: string, allowPrereleases?: boolean }
 }
 
 export interface Skipped {
@@ -193,6 +193,19 @@ export function readPyproject (content: string, file: string): ManifestEntries {
     const sections: Array<[string, unknown]> = [['tool.poetry.dependencies', poetryTable.dependencies], ['tool.poetry.dev-dependencies', poetryTable['dev-dependencies']]]
     const groups = table(poetryTable.group)
     if (groups !== null) for (const [g, v] of Object.entries(groups)) sections.push([`tool.poetry.group.${g}.dependencies`, table(v)?.dependencies])
+    // Poetry 2 projects with [project] dependencies use [tool.poetry.dependencies] only to add settings to them.
+    const pep621 = project !== null && Array.isArray(project.dependencies)
+    const lines = content.split('\n')
+    const lineOfKey = (section: string, key: string): number => {
+      // The key's line within its section (for reporting only).
+      const header = lines.findIndex((l) => l.replace(/["'\s]/g, '') === `[${section}]`)
+      for (let i = header + 1; header >= 0 && i < lines.length; i++) {
+        const l = (lines[i] as string).trim()
+        if (l.startsWith('[')) break
+        if (l.replace(/^["']/, '').startsWith(key) && /^["']?[^"'=\s]+["']?\s*=/.test(l) && l.replace(/["'\s]/g, '').split('=')[0] === key) return i + 1
+      }
+      return 0
+    }
     for (const [section, deps] of sections) {
       const t = table(deps)
       if (t === null) continue
@@ -200,20 +213,36 @@ export function readPyproject (content: string, file: string): ManifestEntries {
         if (key.toLowerCase() === 'python') continue
         const st = table(spec)
         const shown = typeof spec === 'string' ? `${key} = ${JSON.stringify(spec)}` : `${key} = ...`
-        const line = locate(typeof spec === 'string' ? spec : (typeof st?.version === 'string' ? st.version : key))
+        const line = lineOfKey(section, key)
         const skip = (reason: string): void => { out.skipped.push({ file, section, line, text: shown, reason }) }
+        if (pep621 && section === 'tool.poetry.dependencies') { skip('Poetry 2 reads [project] dependencies; this entry only adds settings to them'); continue }
         let written: string
         let format = (v: string): string => `${key} = ${JSON.stringify(v)}`
+        let allowPrereleases = false
         if (typeof spec === 'string') written = spec
         else if (st !== null) {
           if (['git', 'path', 'url'].some((k) => k in st)) { skip('a git, path or URL dependency'); continue }
-          if (typeof st.version !== 'string') { skip('no version'); continue }
-          written = st.version
+          if (typeof st.source === 'string') { skip('from another package source'); continue }
+          if (st.version !== undefined && typeof st.version !== 'string') { skip('the version is not a string'); continue }
+          // A table without a version is any version ("*"), as poetry-core reads it.
+          written = typeof st.version === 'string' ? st.version : '*'
+          allowPrereleases = st['allow-prereleases'] === true || st['allows-prereleases'] === true
           const more = Object.keys(st).some((k) => k !== 'version') ? ', ...' : ''
-          format = (v) => `${key} = { version = ${JSON.stringify(v)}${more} }`
+          format = typeof st.version === 'string' ? (v) => `${key} = { version = ${JSON.stringify(v)}${more} }` : (v) => `${key} = { ... } (any version; add version = ${JSON.stringify(v)})`
         } else { skip(Array.isArray(spec) ? 'several constraints for different environments' : 'not a string or table'); continue }
         if (!poetryValid(written)) { skip('not a Poetry version constraint'); continue }
-        out.declared.push({ ecosystem: 'PyPI', flavor: 'poetry', name: key, range: written, file, section, line, text: format(written), withRange: format })
+        out.declared.push({
+          ecosystem: 'PyPI',
+          flavor: 'poetry',
+          name: key,
+          range: written,
+          file,
+          section,
+          line,
+          text: format(written),
+          withRange: format,
+          ...(allowPrereleases ? { context: { allowPrereleases } } : {})
+        })
       }
     }
   }
@@ -377,6 +406,9 @@ export function readPipfile (content: string, file: string): ManifestEntries {
   const out: ManifestEntries = { declared: [], skipped: [] }
   const data = parseToml(content) as Record<string, unknown>
   const lineOf = lineIndex(content)
+  // [pipenv] allow_prereleases = true is pip's --pre for every package.
+  const settings = data.pipenv
+  const allowPre = typeof settings === 'object' && settings !== null && (settings as Record<string, unknown>).allow_prereleases === true
   for (const [section, value] of Object.entries(data)) {
     if (['source', 'requires', 'pipenv', 'scripts'].includes(section)) continue
     if (typeof value !== 'object' || value === null || Array.isArray(value) || value instanceof Date) continue
@@ -392,12 +424,14 @@ export function readPipfile (content: string, file: string): ManifestEntries {
       if (typeof spec === 'string') {
         written = spec
       } else if (table !== null) {
-        if (['git', 'path', 'file', 'editable'].some((k) => k in table)) { skip('a git, path or file dependency'); continue }
+        if (['git', 'hg', 'svn', 'bzr', 'path', 'file', 'editable'].some((k) => k in table)) { skip('a version control, path or file dependency'); continue }
+        if (typeof table.index === 'string') { skip('from another package index'); continue }
         if (table.version === undefined) { written = '*' } else if (typeof table.version !== 'string') { skip('the version is not a string'); continue } else written = table.version
         const more = Object.keys(table).some((k) => k !== 'version') ? ', ...' : ''
         format = (v) => `${key} = { version = ${JSON.stringify(v)}${more} }`
       } else { skip('not a string or table'); continue }
-      const range = written.trim() === '*' ? '' : written
+      // pipenv reads a version without an operator as "==version".
+      const range = written.trim() === '*' ? '' : /^\s*v?\d/.test(written) ? `==${written.trim()}` : written
       if (!ecosystems.PyPI.isValidRange(range)) { skip('not a PEP 440 specifier'); continue }
       out.declared.push({
         ecosystem: 'PyPI',
@@ -407,7 +441,8 @@ export function readPipfile (content: string, file: string): ManifestEntries {
         section,
         line,
         text: format(written),
-        withRange: (r) => format(r === '' ? '*' : r)
+        withRange: (r) => format(r === '' ? '*' : r),
+        ...(allowPre ? { context: { allowPrereleases: true } } : {})
       })
     }
   }
@@ -685,7 +720,11 @@ export function readMsbuild (content: string, file: string): ManifestEntries {
 }
 
 export function readManifest (content: string, file: string): ManifestEntries {
-  const base = file.replace(/^.*[\\/]/, '')
+  const original = file.replace(/^.*[\\/]/, '')
+  const lower = original.toLowerCase()
+  // File names are matched without regard to case (as on case-insensitive file systems).
+  const canonical = ['package.json', 'pyproject.toml', 'Cargo.toml', 'composer.json', 'Pipfile', 'Gemfile', 'gems.rb']
+  const base = canonical.find((n) => n.toLowerCase() === lower) ?? original
   if (base === 'Cargo.toml') return readCargoToml(content, file)
   if (base === 'composer.json') return readComposerJson(content, file)
   if (base === 'Pipfile') return readPipfile(content, file)
@@ -693,6 +732,6 @@ export function readManifest (content: string, file: string): ManifestEntries {
   if (/\.(cs|fs|vb)proj$|\.(props|targets)$/i.test(base)) return readMsbuild(content, file)
   if (base === 'package.json') return readPackageJson(content, file)
   if (base === 'pyproject.toml') return readPyproject(content, file)
-  if (/\.(txt|in)$/.test(base)) return readRequirementsTxt(content, file)
+  if (/\.(txt|in)$/i.test(base)) return readRequirementsTxt(content, file)
   throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml, Pipfile, Cargo.toml, composer.json, Gemfile, *.gemspec, an MSBuild project file or a requirements .txt/.in file)`)
 }

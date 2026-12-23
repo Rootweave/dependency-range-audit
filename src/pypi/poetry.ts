@@ -68,6 +68,8 @@ function singleClauses (text: string, whole: string): string[] {
   m = X.exec(text)
   if (m !== null) return [`${m[1] === '!=' ? '!=' : '=='}${m[2] as string}.*`]
   m = BASIC.exec(text)
+  // poetry-core 2.5.0 reads "<>V" as the exact version V; such a constraint is not trusted here.
+  if (m !== null && m[1] === '<>') fail(whole)
   if (m !== null) {
     const op = m[1] === undefined || m[1] === '=' ? '==' : m[1] === '<>' ? '!=' : m[1]
     const v = m[2] === 'dev' ? '0.0.dev0' : m[2] as string

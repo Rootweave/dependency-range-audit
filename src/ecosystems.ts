@@ -2,7 +2,7 @@
 import semver from 'semver'
 import { filterVersions, isPinned, matchesClause, namesPrerelease, parseSpecifiers, type Clause } from './pypi/specifier.js'
 import { poetryToPep440 } from './pypi/poetry.js'
-import { compareParsed, compareVersions as comparePep440, isPrerelease, parseVersion } from './pypi/version.js'
+import { compareParsed, compareVersions as comparePep440, isPrerelease, parseVersion, type Pep440Version } from './pypi/version.js'
 import { normalizeName as normalizePypiName } from './pypi/requirement.js'
 import { compareNuGet, isNuGetPrerelease, matchesFloat, nugetAdmits, parseNuGetRange, parseNuGetVersion, type NuGetRange } from './nuget/version.js'
 import { gemRequirementPrerelease, gemSatisfiedBy, parseGemRequirement, type GemComparator } from './rubygems/requirement.js'
@@ -26,6 +26,8 @@ export interface PublishedVersion {
 export interface AuditContext {
   /** composer.json's minimum-stability (Composer's default: stable). */
   minimumStability?: string
+  /** Pre-releases are candidates too (Poetry's allow-prereleases, pipenv's allow_prereleases, pip's --pre). */
+  allowPrereleases?: boolean
 }
 
 export interface Ecosystem {
@@ -55,13 +57,15 @@ const sameList = (a: string[], b: string[]): boolean => a.length === b.length &&
 
 // --- PyPI ---
 
-function pypiAdmitted (range: string, published: PublishedVersion[]): string[] {
+function pypiAdmitted (range: string, published: PublishedVersion[], context?: AuditContext): string[] {
   const clauses = parseSpecifiers(range)
   // pip drops versions that are not PEP 440, filters the rest with the specifier set (yanked ones included), and
   // then skips yanked releases unless every match is yanked and the set pins a version (PEP 592).
   const valid = published.filter((p) => parseVersion(p.version) !== null)
   const yanked = new Set(valid.filter((p) => p.yanked === true).map((p) => p.version))
-  let result = filterVersions(clauses, valid.map((p) => p.version))
+  let result = context?.allowPrereleases === true
+    ? valid.map((p) => p.version).filter((v) => clauses.every((c) => matchesClause(c, v, parseVersion(v) as Pep440Version)))
+    : filterVersions(clauses, valid.map((p) => p.version))
   if (!(result.length > 0 && result.every((v) => yanked.has(v)) && isPinned(clauses))) result = result.filter((v) => !yanked.has(v))
   return sortAscending(pypi, result)
 }
@@ -78,11 +82,11 @@ function joinClauses (range: string, clauses: Clause[], replace: Map<Clause, str
   return out + range.slice(at)
 }
 
-function pypiRaiseFloor (range: string, floor: string, published: PublishedVersion[]): string | null {
+function pypiRaiseFloor (range: string, floor: string, published: PublishedVersion[], context?: AuditContext): string | null {
   const clauses = parseSpecifiers(range)
   const f = parseVersion(floor)
   if (f === null) return null
-  const expected = pypiAdmitted(range, published).filter((v) => comparePep440(v, floor) >= 0)
+  const expected = pypiAdmitted(range, published, context).filter((v) => comparePep440(v, floor) >= 0)
   // A clause naming a pre-release admits pre-releases for the whole set: a rewrite must not add or remove one, or
   // it would behave differently on versions published later. So a pre-release floor is only added, never
   // substituted, and only if the range already names a pre-release.
@@ -112,7 +116,7 @@ function pypiRaiseFloor (range: string, floor: string, published: PublishedVersi
     let got: string[]
     try {
       if (namesPrerelease(parseSpecifiers(candidate)) !== pre) continue
-      got = pypiAdmitted(candidate, published)
+      got = pypiAdmitted(candidate, published, context)
     } catch { continue }
     if (sameList(got, expected)) return candidate
   }
@@ -147,10 +151,16 @@ export const pypi: Ecosystem = {
 
 // --- Poetry ([tool.poetry] constraints on PyPI) ---
 
-function poetryAdmitted (range: string, published: PublishedVersion[]): string[] {
-  const all = new Set<string>()
-  for (const alt of poetryToPep440(range)) for (const v of pypiAdmitted(alt, published)) all.add(v)
-  return sortAscending(pypi, [...all])
+/**
+ * Poetry 2's selection (Repository.find_packages): the versions any alternative allows; yanked releases only if the
+ * constraint is one exact version; pre-releases only if allow-prereleases is set or no stable version matches.
+ */
+function poetryAdmitted (range: string, published: PublishedVersion[], context?: AuditContext): string[] {
+  const alts = poetryToPep440(range)
+  const exact = alts.length === 1 && /^==[^*,]+$/.test(alts[0] as string)
+  const allowed = published.filter((p) => (exact || p.yanked !== true) && poetryMatches(range, p.version)).map((p) => p.version)
+  const stable = allowed.filter((v) => !isPrerelease(parseVersion(v) as Pep440Version))
+  return sortAscending(pypi, context?.allowPrereleases === true || stable.length === 0 ? allowed : stable)
 }
 
 function poetryMatches (range: string, version: string): boolean {
@@ -159,27 +169,34 @@ function poetryMatches (range: string, version: string): boolean {
   return poetryToPep440(range).some((alt) => parseSpecifiers(alt).every((c) => matchesClause(c, version, v)))
 }
 
-function poetryRaiseFloor (range: string, floor: string, published: PublishedVersion[]): string | null {
+function poetryRaiseFloor (range: string, floor: string, published: PublishedVersion[], context?: AuditContext): string | null {
   const f = parseVersion(floor)
   if (f === null || isPrerelease(f)) return null
-  // Versions to check a candidate on: the published ones and some around every number in the constraints.
-  const probe = new Set(published.map((p) => p.version).filter((v) => parseVersion(v) !== null))
-  for (const m of range.matchAll(/\d+(?:\.\d+)*/g)) {
-    const parts = m[0].split('.').map((x) => BigInt(x))
-    for (let i = 0; i < parts.length + 1; i++) {
-      for (const d of [-1n, 0n, 1n]) {
-        const q = [...parts, 0n].slice(0, Math.max(parts.length, i + 1))
-        q[i] = (q[i] as bigint) + d
-        if ((q[i] as bigint) < 0n) continue
-        const base = q.slice(0, i + 1).join('.')
-        for (const suffix of ['', '.1', 'a1', '.post1', '.dev0']) probe.add(base + suffix)
+  // Versions to check a candidate on: the published ones, the floor, and some around every number in the original
+  // and in the candidate (so that a candidate's own bounds are probed too).
+  const base = new Set(published.map((p) => p.version).filter((v) => parseVersion(v) !== null))
+  base.add(floor)
+  const around = (text: string): Set<string> => {
+    const out = new Set(base)
+    for (const m of text.matchAll(/\d+(?:\.\d+)*/g)) {
+      const parts = m[0].split('.').map((x) => BigInt(x))
+      for (let i = 0; i < parts.length + 1; i++) {
+        for (const d of [-1n, 0n, 1n]) {
+          const q = [...parts, 0n].slice(0, Math.max(parts.length, i + 1))
+          q[i] = (q[i] as bigint) + d
+          if ((q[i] as bigint) < 0n) continue
+          const b = q.slice(0, i + 1).join('.')
+          for (const suffix of ['', '.1', '.0.1', 'a1', '.post1', '.dev0']) out.add(b + suffix)
+        }
       }
     }
+    return out
   }
-  probe.add(floor)
+  for (const pv of poetryToPep440(range)) for (const m of pv.matchAll(/\d+(?:\.\d+)*/g)) base.add(m[0])
   const kept: string[] = []
   for (const part of range.split(/\|\|?/)) {
     const alt = part.trim()
+    const probe = around(alt)
     if (![...probe].some((v) => pypi.compare(v, floor) >= 0 && poetryMatches(alt, v))) continue
     const candidates = [alt]
     if (alt.startsWith('^')) candidates.push(`^${floor}`)
@@ -189,7 +206,9 @@ function poetryRaiseFloor (range: string, floor: string, published: PublishedVer
     candidates.push(alt === '*' ? `>=${floor}` : `${alt},>=${floor}`)
     const found = candidates.find((c) => {
       try {
-        return [...probe].every((v) => poetryMatches(c, v) === (poetryMatches(alt, v) && pypi.compare(v, floor) >= 0))
+        // The candidate's own bounds, written as PEP 440, are probed as well.
+        const both = around(`${alt} ${c} ${poetryToPep440(c).join(' ')}`)
+        return [...both].every((v) => poetryMatches(c, v) === (poetryMatches(alt, v) && pypi.compare(v, floor) >= 0))
       } catch {
         return false
       }
@@ -200,8 +219,8 @@ function poetryRaiseFloor (range: string, floor: string, published: PublishedVer
   if (kept.length === 0) return null
   const candidate = kept.join(' || ')
   try {
-    const expected = poetryAdmitted(range, published).filter((v) => pypi.compare(v, floor) >= 0)
-    if (!sameList(poetryAdmitted(candidate, published), expected)) return null
+    const expected = poetryAdmitted(range, published, context).filter((v) => pypi.compare(v, floor) >= 0)
+    if (!sameList(poetryAdmitted(candidate, published, context), expected)) return null
   } catch {
     return null
   }

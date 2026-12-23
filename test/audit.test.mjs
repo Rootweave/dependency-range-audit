@@ -256,3 +256,26 @@ test('Poetry constraints as PEP 440 alternatives; rewrites keep the Poetry form'
   assert.equal(floor('^1.0 || ^2.0').rewritten, '^1.2.5 || ^2.0')
   assert.equal(floor('1.2.*').rewritten, '1.2.*,>=1.2.5')
 })
+
+test('review 6: Poetry selection (stable first, allow-prereleases, yanked), <> rejected, rewrites keep upper bounds', async () => {
+  const { poetry } = await import('../dist/index.js')
+  const { poetryToPep440 } = await import('../dist/pypi/poetry.js')
+  const pre = record('A', 'PyPI', 'p', [{ introduced: '1.1b1' }, { fixed: '1.1' }])
+  assert.deepEqual(auditRange(poetry, 'p', '>=1.0b1', pub('0.9', '1.0b1', '1.0', '1.1b1'), [pre]).admitted, ['1.0'])
+  assert.deepEqual(auditRange(poetry, 'p', '>=1.0', pub('1.0', '1.1b1'), [pre], { allowPrereleases: true }).admitted, ['1.0', '1.1b1'])
+  assert.deepEqual(auditRange(poetry, 'p', '>=1.5', pub('1.0', '2.0b1'), []).admitted, ['2.0b1'], 'pre-releases when no stable version matches')
+  assert.deepEqual(auditRange(poetry, 'p', '1.0 || 2.0', pub({ version: '1.0', yanked: true }, '2.0'), []).admitted, ['2.0'])
+  assert.deepEqual(auditRange(poetry, 'p', '1.0', pub({ version: '1.0', yanked: true }, '2.0'), []).admitted, ['1.0'])
+  assert.throws(() => poetryToPep440('<>1.0'))
+  const fix = record('B', 'PyPI', 'p', [{ introduced: '0' }, { fixed: '2.6.5' }])
+  assert.equal(auditRange(poetry, 'p', '~2', pub('2.0', '2.5', '2.6.4', '2.6.5'), [fix]).rewritten, '~2,>=2.6.5')
+  const fix0 = record('C', 'PyPI', 'p', [{ introduced: '0' }, { fixed: '0.5.1' }])
+  const r0 = auditRange(poetry, 'p', '^0', pub('0.1', '0.4', '0.5.0', '0.5.1'), [fix0]).rewritten
+  assert.notEqual(r0, '^0.5.1')
+  assert.ok(poetry.admitted(r0, pub('0.5.1', '0.6.0', '0.9.0')).includes('0.9.0'), r0)
+})
+
+test('review 6: pip --pre semantics for pipenv allow_prereleases', async () => {
+  assert.deepEqual(auditRange(pypi, 'p', '>=1.0', pub('1.0', '2.0b1'), [], { allowPrereleases: true }).admitted, ['1.0', '2.0b1'])
+  assert.deepEqual(auditRange(pypi, 'p', '>=1.0', pub('1.0', '2.0b1'), []).admitted, ['1.0'])
+})

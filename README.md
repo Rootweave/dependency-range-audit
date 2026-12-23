@@ -105,11 +105,11 @@ Supported: PyPI (`pyproject.toml` including Poetry's
   bound's intent.
 - Poetry projects (`scripts/corpus/poetry-files.sh`, 2026-12-23): 133
   `pyproject.toml` files with `[tool.poetry.dependencies]` from GitHub code
-  search, read as one directory: 1,870 declarations, 18 skipped (15 git,
-  path or URL dependencies, 2 with one constraint per environment, 1
-  invalid: `torch = "numpy"`), no errors; 195 admit known-vulnerable
-  versions that a higher lower bound excludes (every one with a verified
-  rewrite), 278 have no safe version in their range.
+  search, read as one directory: 1,869 declarations, 19 skipped (15 git,
+  path or URL dependencies, 2 with one constraint per environment, 1 from
+  another package source, 1 invalid: `torch = "numpy"`), no errors; 195
+  admit known-vulnerable versions that a higher lower bound excludes (every
+  one with a verified rewrite), 277 have no safe version in their range.
 - The same PyPI declarations, written unchanged as one `requirements.txt`
   per project and scanned with OSV-Scanner 2.8.1
   (`scripts/compare-osv-scanner`): OSV-Scanner flags 133 (project,
@@ -215,6 +215,10 @@ requirements.txt:3 [requirements] requests>=2.20
   composer.json's `minimum-stability`, `@beta`-style flags and the stability
   of a version a requirement names; stable releases otherwise), `Gem::Requirement#satisfied_by?` for
   RubyGems (pre-releases only if a requirement names one, as Bundler does),
+  Poetry's selection for `[tool.poetry]` dependencies (pre-releases only
+  with `allow-prereleases` or if no stable version matches, yanked releases
+  only for an exact version), pip's `--pre` for a Pipfile with
+  `allow_prereleases`,
   NuGet.Versioning's `Satisfies` for NuGet (pre-releases only if a bound
   names one; a floating range such as `1.*` admits the versions it can
   restore to, the ones that match the float). NuGet installs the lowest admitted version, so for NuGet a
@@ -256,8 +260,8 @@ requirements.txt:3 [requirements] requests>=2.20
   for the ecosystem.
 - Environment markers are not evaluated, so a declaration for Windows only is
   audited like any other. `-r` and `-c` includes are not followed (pass the
-  included files as arguments), and `[tool.poetry]`, PDM or Hatch-specific
-  tables are not read.
+  included files as arguments), and PDM- or Hatch-specific tables are not
+  read.
 - npm: deprecated versions count as admitted (npm still installs them);
   `overrides` and workspaces are not read. Cargo: only crates.io; workspace
   inheritance is listed as skipped.
