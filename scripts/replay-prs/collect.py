@@ -1,10 +1,10 @@
-"""Collects merged pull requests that raised a Python dependency's lower bound because of a CVE.
+"""Collects merged pull requests that raised a dependency's lower bound because of a CVE (Python or npm).
 
 For each PR (GitHub search, titles with "minimum"/"lower bound" and "CVE"), the changed lines of requirements files and
 pyproject.toml are paired by package name: a removed requirement and an added one with a different specifier.
 Writes JSON lines: repo, number, merged_at, file, name, before, after.
 
-Usage: python -I collect.py OUT.jsonl   (needs the GitHub CLI, gh, logged in)
+Usage: python -I collect.py OUT.jsonl [npm]   (needs the GitHub CLI, gh, logged in)
 """
 import json
 import re
@@ -29,7 +29,19 @@ def norm(name):
     return re.sub(r"[-_.]+", "-", name.lower())
 
 
+NPM = sys.argv[2:3] == ["npm"]
+NPM_FIELDS = {"name", "version", "description", "main", "module", "types", "typings", "type", "license", "author",
+              "node", "npm", "yarn", "pnpm", "homepage", "packageManager", "private", "url", "bin"}
+NPM_LINE = re.compile(r'^\s*"((?:@[^"/\s]+/)?[^"\s]+)"\s*:\s*"([^"]+)"\s*,?\s*$')
+
+
 def requirement(line):
+    if NPM:
+        m = NPM_LINE.match(line)
+        # Only dependency entries: top-level fields and engines have other keys.
+        if m is None or m.group(1) in NPM_FIELDS:
+            return None
+        return m.group(1), m.group(2)
     m = REQ.match(line)
     if not m or not m.group(3):
         return None
@@ -58,7 +70,10 @@ for q in QUERIES:
             for f in files:
                 path = f["filename"]
                 base = path.rsplit("/", 1)[-1]
-                if not (base == "pyproject.toml" or re.search(r"requirements.*\.(txt|in)$", base) or base == "setup.py" or base == "setup.cfg"):
+                if NPM:
+                    if base != "package.json":
+                        continue
+                elif not (base == "pyproject.toml" or re.search(r"requirements.*\.(txt|in)$", base) or base == "setup.py" or base == "setup.cfg"):
                     continue
                 removed, added = {}, {}
                 for line in (f.get("patch") or "").splitlines():
