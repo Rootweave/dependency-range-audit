@@ -49,6 +49,7 @@ function printText (report: Report, out: (line: string) => void): void {
     if (a.status === 'raise-floor') {
       console.log(`  smallest safe lower bound: ${a.safeFloor as string}${a.requiresPython !== null ? ` (Requires-Python ${a.requiresPython})` : ''}`)
       console.log(f.suggestion !== null ? `  suggested: ${f.suggestion}` : '  (no rewrite of the range was verified; raise the lower bound by hand)')
+      if (f.perAlternativeSuggestion !== null) console.log(`  or, raising each alternative on its own: ${f.perAlternativeSuggestion}`)
       a.seriesFloors.forEach((sf, i) => {
         const rest = sf.stillVulnerable
         const py = sf.requiresPython !== null ? `, Requires-Python ${sf.requiresPython}` : ''

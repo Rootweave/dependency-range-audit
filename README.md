@@ -139,6 +139,15 @@ Supported: PyPI (`pyproject.toml` including Poetry's
   The last two rows count advisories published before the merge, with
   today's affected ranges, which may have been corrected since.
 
+  The same replay for npm (`package.json`; 23 pull requests, 83 distinct
+  changes, 2026-12-23) is small: of the 23 changes whose old range admitted
+  a version with an advisory published before the merge (57 did not; 3
+  were not npm ranges), the maintainers chose the computed lower bound in 8,
+  a computed series bound in 1, each alternative raised on its own in 1
+  (`^7.0.0 || ^8.0.0` to `^7.3.8 || ^8.3.7`), a higher bound in 4; in 7 the
+  old range had no safe version; in 2 the new range still admits
+  known-vulnerable versions.
+
 ## Use
 
 ```
@@ -249,6 +258,11 @@ requirements.txt:3 [requirements] requests>=2.20
     suggested: django>=6.1.4
     or, for the 5.2 series: django>=5.2.20 (Requires-Python >=3.10; still admits 15 known-vulnerable newer versions: 6.0, 6.0.1, 6.0.2, ... 6.1.2, 6.1.3)
   ```
+- For ranges with alternatives (npm, Composer, Poetry: `^7.0.0 || ^8.0.0`),
+  the report also raises each alternative to its own safe lower bound
+  (`^7.3.8 || ^8.3.7`), dropping alternatives without a safe version, when
+  that keeps more than one alternative. `--fix` writes only the first
+  suggestion.
 - A rewrite is suggested only if it admits exactly the admitted versions at
   or above the floor (checked on all published versions; for npm also with
   node-semver's `subset` in both directions; for Cargo also on generated

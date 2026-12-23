@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ranges with alternatives (npm, Composer, Poetry): each alternative raised
+  to its own safe lower bound, as an additional suggestion.
 - `--ignore ID` (advisory ids or aliases) and `--skip-dev`.
 - Poetry: `[tool.poetry]` dependencies, dev-dependencies and groups in
   `pyproject.toml`, with Poetry's constraint syntax (checked against

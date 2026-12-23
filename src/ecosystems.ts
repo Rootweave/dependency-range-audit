@@ -49,7 +49,11 @@ export interface Ecosystem {
    * versions, and for npm also on all versions, by node-semver's subset check). null if no rewrite is verified.
    */
   raiseFloor: (range: string, floor: string, published: PublishedVersion[], context?: AuditContext) => string | null
+  /** For range syntaxes with alternatives ("||"): split a range into them. */
+  alternatives?: (range: string) => string[]
 }
+
+const splitBars = (range: string): string[] => range.split(/\|\|?/).map((a) => a.trim())
 
 const sortAscending = (eco: Pick<Ecosystem, 'compare'>, versions: string[]): string[] => [...versions].sort(eco.compare)
 
@@ -320,7 +324,8 @@ export const npm: Ecosystem = {
     return p === null ? v : `${p.major}.${p.minor}`
   },
   admitted: npmAdmitted,
-  raiseFloor: npmRaiseFloor
+  raiseFloor: npmRaiseFloor,
+  alternatives: (range) => range.split('||').map((a) => a.trim())
 }
 
 // --- crates.io ---
@@ -539,7 +544,8 @@ export const packagist: Ecosystem = {
     return n === null ? v : n.split('.').slice(0, 2).map((x) => (/^\d+$/.test(x) ? BigInt(x).toString() : x)).join('.')
   },
   admitted: composerAdmitted,
-  raiseFloor: composerRaiseFloor
+  raiseFloor: composerRaiseFloor,
+  alternatives: splitBars
 }
 
 // --- RubyGems ---
@@ -724,7 +730,8 @@ export const poetry: Ecosystem = {
     try { poetryToPep440(range); return true } catch { return false }
   },
   admitted: poetryAdmitted,
-  raiseFloor: poetryRaiseFloor
+  raiseFloor: poetryRaiseFloor,
+  alternatives: splitBars
 }
 
 export const ecosystems = { PyPI: pypi, npm, 'crates.io': cargo, Packagist: packagist, RubyGems: rubygems, NuGet: nuget } as const

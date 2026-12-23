@@ -85,6 +85,7 @@ for (const row of rows) {
         : 'after still admits known-vulnerable versions above a safe lowest one'
     }
     else if (before.status === 'no-safe-version') outcome = 'no safe version in the old range; maintainers widened it'
+    else if (before.perAlternative !== null && before.perAlternative.replace(/\s+/g, ' ') === row.after.trim().replace(/\s+/g, ' ')) outcome = 'same as each alternative raised on its own'
     else if (humanLowest === before.safeFloor) outcome = 'same floor'
     else if (before.seriesFloors.some((f) => f.floor === humanLowest)) outcome = 'same as a series floor'
     else if (humanLowest !== null && eco.compare(humanLowest, before.safeFloor) > 0) outcome = 'maintainers chose a higher floor'

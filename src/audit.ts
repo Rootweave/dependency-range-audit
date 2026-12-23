@@ -80,6 +80,12 @@ export interface RangeAudit {
    * vulnerable versions.
    */
   seriesFloors: SeriesFloor[]
+  /**
+   * For ranges with alternatives ("^7.0.0 || ^8.0.0"): each alternative raised to its own safe lower bound
+   * ("^7.3.8 || ^8.3.7"), alternatives without a safe version dropped; null if that is not possible or not
+   * different from `rewritten`.
+   */
+  perAlternative: string | null
 }
 
 export interface SeriesFloor {
@@ -121,6 +127,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     nextSafeOutside: null,
     unevaluated: [...unevaluated].sort(),
     seriesFloors: [],
+    perAlternative: null,
     distinct: distinctAdvisories([...new Set(vulnerable.flatMap((v) => v.advisories))], records)
   }
   if (admitted.length === 0) return { ...result, status: 'no-versions' }
@@ -164,8 +171,35 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
       stillVulnerable
     })
   }
+  // Each alternative raised to its own floor.
+  let perAlternative: string | null = null
+  const alts = eco.alternatives?.(range) ?? []
+  if (alts.length > 1) {
+    const kept: string[] = []
+    let possible = true
+    for (const alt of alts) {
+      let altAdmitted: string[]
+      try { altAdmitted = eco.admitted(alt, published, context) } catch { possible = false; break }
+      const bad = altAdmitted.filter((v) => isVulnerable.has(v) || advisoriesOf(v).length > 0)
+      if (bad.length === 0) { if (altAdmitted.length > 0) kept.push(alt); continue }
+      const newestBad = bad[bad.length - 1] as string
+      const altFloor = altAdmitted.find((v) => eco.compare(v, newestBad) > 0)
+      if (altFloor === undefined) continue
+      const r = eco.raiseFloor(alt, altFloor, published, context)
+      if (r === null) { possible = false; break }
+      kept.push(r)
+    }
+    if (possible && kept.length > 1) {
+      const candidate = kept.join(' || ')
+      try {
+        const got = eco.admitted(candidate, published, context)
+        if (candidate !== range && got.every((v) => advisoriesOf(v).length === 0)) perAlternative = candidate
+      } catch {}
+    }
+  }
   return {
     ...result,
+    perAlternative,
     seriesFloors,
     status: 'raise-floor',
     safeFloor: floor,

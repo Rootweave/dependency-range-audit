@@ -279,3 +279,14 @@ test('review 6: pip --pre semantics for pipenv allow_prereleases', async () => {
   assert.deepEqual(auditRange(pypi, 'p', '>=1.0', pub('1.0', '2.0b1'), [], { allowPrereleases: true }).admitted, ['1.0', '2.0b1'])
   assert.deepEqual(auditRange(pypi, 'p', '>=1.0', pub('1.0', '2.0b1'), []).admitted, ['1.0'])
 })
+
+test('alternatives raised on their own: "^7.0.0 || ^8.0.0" -> "^7.3.8 || ^8.3.7"', () => {
+  const versions = pub('7.0.0', '7.3.7', '7.3.8', '8.0.0', '8.3.6', '8.3.7')
+  const records = [{ id: 'A', affected: [{ package: { ecosystem: 'npm', name: 'vite' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '7.3.8' }, { introduced: '8.0.0' }, { fixed: '8.3.7' }] }] }] }]
+  const a = auditRange(npm, 'vite', '^7.0.0 || ^8.0.0', versions, records)
+  assert.equal(a.rewritten, '^8.3.7')
+  assert.equal(a.perAlternative, '^7.3.8 || ^8.3.7')
+  assert.equal(auditRange(npm, 'vite', '^8.0.0', versions, records).perAlternative, null)
+  const b = auditRange(npm, 'vite', '^6.0.0 || ^7.0.0 || ^8.0.0', [...versions, ...pub('6.0.0')], [{ id: 'B', affected: [{ package: { ecosystem: 'npm', name: 'vite' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '7.3.8' }, { introduced: '8.0.0' }, { fixed: '8.3.7' }] }] }] }])
+  assert.equal(b.perAlternative, '^7.3.8 || ^8.3.7', 'an alternative without a safe version is dropped')
+})
