@@ -541,15 +541,19 @@ export function readGemfile (content: string, file: string): ManifestEntries {
 
 /** XML attribute values of one tag (single or double quotes). */
 function xmlAttributes (tag: string): Map<string, { value: string, start: number }> {
+  // MSBuild attribute names are case-insensitive: keys are lower-cased.
   const out = new Map<string, { value: string, start: number }>()
   for (const m of tag.matchAll(/([A-Za-z_][\w.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
     const value = m[2] ?? m[3] as string
-    out.set(m[1] as string, { value, start: m.index + m[0].length - value.length - 1 })
+    out.set((m[1] as string).toLowerCase(), { value, start: m.index + m[0].length - value.length - 1 })
   }
   return out
 }
 
-const xmlUnescape = (s: string): string => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
+const xmlUnescape = (s: string): string => s
+  .replace(/&#x([0-9a-fA-F]{1,6});/g, (_, h: string) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff)))
+  .replace(/&#([0-9]{1,7});/g, (_, d: string) => String.fromCodePoint(Math.min(parseInt(d, 10), 0x10ffff)))
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
 
 /**
  * MSBuild project files (*.csproj, *.fsproj, *.vbproj, Directory.Packages.props, *.props, *.targets):
@@ -561,22 +565,29 @@ export function readMsbuild (content: string, file: string): ManifestEntries {
   const lineOf = lineIndex(content)
   // Comments blanked out, keeping offsets.
   const code = content.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '))
-  const item = /<(PackageReference|PackageVersion)\b([^>]*?)(\/>|>([\s\S]*?)<\/\1\s*>)/g
+  // Start tags tokenized so that '>' inside quoted attribute values does not end them.
+  const item = /<(PackageReference|PackageVersion|GlobalPackageReference)\b((?:[^>"']|"[^"]*"|'[^']*')*?)(\/>|>([\s\S]*?)<\/\1\s*>)/g
   for (const m of code.matchAll(item)) {
+    // An element whose content runs into another package item is malformed.
+    if (m[4] !== undefined && /<(PackageReference|PackageVersion|GlobalPackageReference)\b/.test(m[4])) {
+      out.skipped.push({ file, section: m[1] as string, line: lineOf(m.index), text: (m[0] as string).slice(0, 80), reason: 'not a well-formed item' })
+      continue
+    }
     const kind = m[1] as string
     const attrs = xmlAttributes(m[2] as string)
     const line = lineOf(m.index)
-    const name = attrs.get('Include')?.value ?? attrs.get('Update')?.value
+    const name = attrs.get('include')?.value ?? attrs.get('update')?.value
     const text = (m[0] as string).replace(/\s+/g, ' ')
     if (name === undefined) continue
-    let version = attrs.get('VersionOverride') ?? attrs.get('Version')
+    let version = attrs.get('versionoverride') ?? attrs.get('version')
     let inChild = false
     if (version === undefined && m[4] !== undefined) {
-      const child = /<(VersionOverride|Version)>([^<]*)<\/\1>/.exec(m[4] as string)
-      if (child !== null) { version = { value: child[2] as string, start: 0 }; inChild = true }
+      const child = /<VersionOverride>([^<]*)<\/VersionOverride>/i.exec(m[4] as string) ?? /<Version>([^<]*)<\/Version>/i.exec(m[4] as string)
+      if (child !== null) { version = { value: child[1] as string, start: 0 }; inChild = true }
     }
     const skip = (reason: string): void => { out.skipped.push({ file, section: kind, line, text, reason }) }
-    if (version === undefined) { if (kind === 'PackageVersion' || attrs.has('Include')) skip('no version (central package management or a property elsewhere)'); continue }
+    if (/[;$\s]/.test(name.trim()) || name.includes('$(')) { skip('the package name is an MSBuild expression or a list'); continue }
+    if (version === undefined) { if (kind === 'PackageVersion' || attrs.has('include')) skip('no version (central package management or a property elsewhere)'); continue }
     const range = xmlUnescape(version.value).trim()
     if (range.includes('$(')) { skip('an MSBuild property'); continue }
     if (!ecosystems.NuGet.isValidRange(range)) { skip('not a NuGet version range'); continue }
@@ -584,7 +595,7 @@ export function readMsbuild (content: string, file: string): ManifestEntries {
     const shown = `${kind} ${nameText} ${range}`
     out.declared.push({
       ecosystem: 'NuGet',
-      name: nameText.toLowerCase(),
+      name: nameText,
       range,
       file,
       section: kind,

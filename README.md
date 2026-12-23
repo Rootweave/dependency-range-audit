@@ -181,7 +181,8 @@ requirements.txt:3 [requirements] requests>=2.20
   of a version a requirement names; stable releases otherwise), `Gem::Requirement#satisfied_by?` for
   RubyGems (pre-releases only if a requirement names one, as Bundler does),
   NuGet.Versioning's `Satisfies` for NuGet (pre-releases only if a bound
-  names one). NuGet installs the lowest admitted version, so for NuGet a
+  names one; a floating range such as `1.*` admits the versions it can
+  restore to, the ones that match the float). NuGet installs the lowest admitted version, so for NuGet a
   vulnerable lower bound is what gets installed; the report says so.
   Gemfile and gemspec declarations are read when their arguments are string
   literals on one line; others are listed as skipped.
@@ -233,7 +234,9 @@ requirements.txt:3 [requirements] requests>=2.20
   arguments are string literals; other forms (variables, calls across
   lines, gems inside `source`/`git`/`path` blocks) are listed as skipped.
 - NuGet: versions come from the flat container index, which lists unlisted
-  versions too; floating ranges (`1.*`) get no rewrite; MSBuild properties
+  versions too (restore can pick them, but a suggested floor may be
+  unlisted); spaces inside version numbers (`1. 0`), which NuGet accepts,
+  are rejected here; floating ranges (`1.*`) get no rewrite; MSBuild properties
   (`$(Version)`) are skipped.
 - Release series are the first two version numbers; projects whose
   maintained lines are organized differently get less useful series floors.

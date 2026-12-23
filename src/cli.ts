@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // dependency-range-audit [--json] [MANIFEST ...]
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { applyFixes } from './fix.js'
 import { readManifest, type Declared, type Skipped } from './manifests.js'
 import { auditDeclared, type Report } from './run.js'
@@ -67,6 +67,7 @@ async function main (argv: string[]): Promise<number> {
   }
   if (files.length === 0) {
     for (const f of ['package.json', 'pyproject.toml', 'requirements.txt', 'Cargo.toml', 'composer.json', 'Gemfile', 'Directory.Packages.props']) if (existsSync(f)) files.push(f)
+    for (const f of readdirSync('.')) if (/\.(cs|fs|vb)proj$|\.gemspec$/i.test(f)) files.push(f)
     if (files.length === 0) { console.error(`no manifest found in the current directory\n${USAGE}`); return 2 }
   }
   const declared: Declared[] = []

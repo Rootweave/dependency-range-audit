@@ -193,6 +193,21 @@ test('MSBuild project files', async () => {
     '  </ItemGroup>',
     '</Project>'
   ].join('\n'), 'Directory.Packages.props')
-  assert.deepEqual(declared.map((d) => [d.section, d.name, d.range, d.line]), [['PackageReference', 'a.b', '[1.0, 2.0)', 4], ['PackageReference', 'c', '3.0.0', 5], ['PackageVersion', 'e', '4.1.0', 7]])
+  assert.deepEqual(declared.map((d) => [d.section, d.name, d.range, d.line]), [['PackageReference', 'A.B', '[1.0, 2.0)', 4], ['PackageReference', 'C', '3.0.0', 5], ['PackageVersion', 'E', '4.1.0', 7]])
   assert.deepEqual(skipped.map((s) => s.reason), ['an MSBuild property', 'no version (central package management or a property elsewhere)'])
+})
+
+test('review 5: ">" in attributes, case-insensitive attributes, VersionOverride first, expressions as names', async () => {
+  const { readMsbuild } = await import('../dist/index.js')
+  const { declared, skipped } = readMsbuild([
+    '<ItemGroup>',
+    '  <PackageReference Include="A" Condition="\'$(Major)\' > \'5\'" Version="1.0.0" />',
+    '  <PackageReference Include="B" version="2.0.0" />',
+    '  <PackageReference Include="C"><Version>3.0.0</Version><VersionOverride>3.1.0</VersionOverride></PackageReference>',
+    '  <PackageReference Include="$(Pkg)" Version="1.0.0" />',
+    '  <GlobalPackageReference Include="D" Version="4.0.0" />',
+    '</ItemGroup>'
+  ].join('\n'), 'x.csproj')
+  assert.deepEqual(declared.map((d) => [d.name, d.range]), [['A', '1.0.0'], ['B', '2.0.0'], ['C', '3.1.0'], ['D', '4.0.0']])
+  assert.equal(skipped.length, 1)
 })

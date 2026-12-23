@@ -77,7 +77,7 @@ function parseFloat (text: string): { float: Float, min: NuGetVersion } | null {
   if (numbers === '*') {
     prefix = []
     numberFloat = true
-  } else if (/^\d+(\.\d+){0,3}\.\*$/.test(numbers)) {
+  } else if (/^\d+(\.\d+){0,2}\.\*$/.test(numbers)) {
     prefix = numbers.slice(0, -2).split('.').map((p) => BigInt(p))
     numberFloat = true
   } else if (/^\d+(\.\d+){0,3}$/.test(numbers)) {
@@ -85,9 +85,11 @@ function parseFloat (text: string): { float: Float, min: NuGetVersion } | null {
   } else return null
   let releasePrefix: string | null = null
   if (labels !== null) {
-    if (!labels.endsWith('*') || !/^([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*\.?)?\*$/.test(labels) || (numberFloat && labels !== '*')) return null
+    if (!labels.endsWith('*') || !/^([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*\.?)?\*$/.test(labels)) return null
+    if (labels.split('.').some((l) => /^0\d+/.test(l))) return null
     releasePrefix = labels.slice(0, -1)
   } else if (!numberFloat) return null
+  if (prefix.some((p) => p > INT32_MAX)) return null
   const minParts = [...prefix]
   while (minParts.length < 3) minParts.push(0n)
   const min: NuGetVersion = { parts: minParts, release: releasePrefix === null ? [] : (releasePrefix === '' ? ['0'] : releasePrefix.replace(/\.$/, '.0').split('.')), metadata: '' }
@@ -122,7 +124,8 @@ export function parseNuGetRange (input: string): NuGetRange | null {
   let float: Float | null = null
   if (minRaw.trim() !== '') {
     if (minRaw.includes('*')) {
-      const f = parseFloat(minRaw)
+      // Leading spaces are accepted before a floating bound, trailing ones are not.
+      const f = parseFloat(minRaw.trimStart())
       if (f === null) return null
       min = f.min
       float = f.float
@@ -168,7 +171,7 @@ export const nugetAdmits = (range: NuGetRange, v: NuGetVersion): boolean =>
   nugetSatisfies(range, v) && (!isNuGetPrerelease(v) || nugetAllowsPrerelease(range))
 
 /** Whether a version matches the floating part of a range ("1.*" matches 1.x, "1.0.0-beta*" matches 1.0.0-beta...). */
-function matchesFloat (f: Float, v: NuGetVersion): boolean {
+export function matchesFloat (f: Float, v: NuGetVersion): boolean {
   for (let i = 0; i < f.prefix.length; i++) if ((v.parts[i] ?? 0n) !== f.prefix[i]) return false
   if (!f.numberFloat) for (let i = f.prefix.length; i < 4; i++) if ((v.parts[i] ?? 0n) !== 0n) return false
   // The release of the same version also matches a floating pre-release (1.0.0 for 1.0.0-beta*).

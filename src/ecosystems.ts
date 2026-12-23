@@ -3,7 +3,7 @@ import semver from 'semver'
 import { filterVersions, isPinned, namesPrerelease, parseSpecifiers, type Clause } from './pypi/specifier.js'
 import { compareParsed, compareVersions as comparePep440, isPrerelease, parseVersion } from './pypi/version.js'
 import { normalizeName as normalizePypiName } from './pypi/requirement.js'
-import { compareNuGet, isNuGetPrerelease, nugetAdmits, parseNuGetRange, parseNuGetVersion, type NuGetRange } from './nuget/version.js'
+import { compareNuGet, isNuGetPrerelease, matchesFloat, nugetAdmits, parseNuGetRange, parseNuGetVersion, type NuGetRange } from './nuget/version.js'
 import { gemRequirementPrerelease, gemSatisfiedBy, parseGemRequirement, type GemComparator } from './rubygems/requirement.js'
 import { compareGemVersions, gemSegments, isGemPrerelease, isValidGemVersion } from './rubygems/version.js'
 import { parseConstraints as parseComposer, parseStability, satisfiesNormalized, type ConstraintSet } from './composer/constraint.js'
@@ -557,10 +557,15 @@ const nugetCompare = (a: string, b: string): number => {
 function nugetAdmitted (range: string, published: PublishedVersion[]): string[] {
   const r = parseNuGetRange(range)
   if (r === null) throw new Error(`invalid NuGet version range ${JSON.stringify(range)}`)
-  return sortAscending(nuget, published.map((p) => p.version).filter((v) => {
+  const candidates = sortAscending(nuget, published.map((p) => p.version).filter((v) => {
     const pv = parseNuGetVersion(v)
     return pv !== null && nugetAdmits(r, pv)
   }))
+  if (r.float === null) return candidates
+  // A floating range restores to the newest version that matches the float (1.* -> the newest 1.x), or, if none
+  // does, to the lowest candidate: those are the versions it can resolve to.
+  const floating = candidates.filter((v) => matchesFloat(r.float as NonNullable<NuGetRange['float']>, parseNuGetVersion(v) as NonNullable<ReturnType<typeof parseNuGetVersion>>))
+  return floating.length > 0 ? floating : candidates.slice(0, 1)
 }
 
 /** Versions around the bounds of the ranges and the floor (pre-releases included), and the published ones. */

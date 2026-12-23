@@ -223,3 +223,13 @@ test('NuGet: lower bounds and bracket ranges; pre-releases only when a bound nam
   assert.equal(floor('1.*').rewritten, null, 'floating ranges are not rewritten')
   assert.deepEqual(floor('[1.0.0-alpha, 2.0.0)').admitted, ['1.0.0', '1.2.0', '1.2.5', '1.3.0-beta', '1.3.0'])
 })
+
+test('review 5: a floating NuGet range is audited on the versions it resolves to; more floating forms', async () => {
+  const { nuget } = await import('../dist/index.js')
+  const { parseNuGetRange } = await import('../dist/nuget/version.js')
+  const a = auditRange(nuget, 'p', '1.*', pub('1.0.0', '1.5.0', '2.0.0', '3.0.0'), [record('A', 'NuGet', 'p', [{ introduced: '2.0.0' }])])
+  assert.deepEqual(a.admitted, ['1.0.0', '1.5.0'])
+  assert.equal(a.status, 'ok')
+  for (const ok of ['*-rc*', '1.*-beta*', '[*-rc*, 2.0)', '[ 1.*, 2.0)']) assert.notEqual(parseNuGetRange(ok), null, ok)
+  for (const bad of ['1.0.0.0.*', '1.0.0-01*', '2147483648.*']) assert.equal(parseNuGetRange(bad), null, bad)
+})
