@@ -48,7 +48,7 @@ Supported: PyPI (`pyproject.toml` including Poetry's
   cases, 90,000 of them with versions next to the specifiers' bounds
   (`scripts/differential-pypi`). Poetry constraints (`^1.2`, `~1.2`,
   `1.2.*`, `||`) are translated into PEP 440 specifier sets; on 45,000
-  random constraints and 360,000 version checks they admit the same
+  random constraints and 349,160 version checks they admit the same
   versions as poetry-core 2.5.0's `allows`, except 3 checks of one known
   kind: poetry-core excludes the post-releases of V for `!=V` when it is
   combined with another constraint, PEP 440 does not
