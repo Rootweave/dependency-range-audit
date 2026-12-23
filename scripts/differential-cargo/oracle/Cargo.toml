@@ -1,0 +1,9 @@
+[package]
+name = "semver-oracle"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+semver = "=1.0.28"
+serde_json = "1"

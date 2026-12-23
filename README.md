@@ -70,6 +70,26 @@ Planned order: PyPI (`pyproject.toml`, `requirements.txt`) and npm
   `<`, `,`, `!=` or `*`, and 67 with only `>=` or `~=` whose lower bound is
   not vulnerable but later admitted versions are.
 
+- Replayed maintainers' own fixes (`scripts/replay-prs`, 2026-12-23): 92
+  merged pull requests whose titles mention a minimum version or lower bound
+  and a CVE changed 255 distinct Python requirements. For each, the range
+  before the PR was audited with the versions uploaded before the merge and
+  the OSV advisories published before it (with today's affected ranges).
+  In 128 the old range admitted no such known-vulnerable version (the PRs
+  bump other packages too), and 12 were not PEP 440 specifiers. Of the
+  other 115:
+
+  | Outcome | Count |
+  |---|---:|
+  | The maintainers chose exactly the safe lower bound computed here | 61 |
+  | They chose a higher lower bound | 14 |
+  | The old range had no safe version; they widened it | 11 |
+  | Their new range still admits known-vulnerable versions, its lowest one included | 27 |
+  | Their new range still admits known-vulnerable versions above its lowest one | 2 |
+
+  The last two rows count advisories published before the merge, with
+  today's affected ranges, which may have been corrected since.
+
 ## Current behaviour (subject to change)
 
 ```

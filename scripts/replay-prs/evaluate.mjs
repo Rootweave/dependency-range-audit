@@ -41,7 +41,14 @@ async function packageData (name) {
   return cache.get(name)
 }
 
-const rows = readFileSync(process.argv[2], 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+// The same change in several files of one PR counts once.
+const seenRows = new Set()
+const rows = readFileSync(process.argv[2], 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => {
+  const key = JSON.stringify([r.repo, r.number, r.name, r.before, r.after])
+  if (seenRows.has(key)) return false
+  seenRows.add(key)
+  return true
+})
 const results = []
 const counts = {}
 for (const row of rows) {
@@ -60,7 +67,11 @@ for (const row of rows) {
     Object.assign(detail, { status: before.status, safeFloor: before.safeFloor, rewritten: before.rewritten, humanLowest, afterVulnerable: after.vulnerable.map((v) => v.version), nextSafeOutside: before.nextSafeOutside })
     if (before.status === 'ok') outcome = 'before admitted no known-vulnerable version'
     else if (before.status === 'no-versions') outcome = 'before admitted no version'
-    else if (after.vulnerable.length > 0) outcome = 'after still admits known-vulnerable versions'
+    else if (after.vulnerable.length > 0) {
+      outcome = after.vulnerable[0].version === humanLowest
+        ? 'after still admits known-vulnerable versions, including its lowest'
+        : 'after still admits known-vulnerable versions above a safe lowest one'
+    }
     else if (before.status === 'no-safe-version') outcome = 'no safe version in the old range; maintainers widened it'
     else if (humanLowest === before.safeFloor) outcome = 'same floor'
     else if (humanLowest !== null && pypi.compare(humanLowest, before.safeFloor) > 0) outcome = 'maintainers chose a higher floor'
