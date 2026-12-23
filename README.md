@@ -3,7 +3,8 @@
 Find the known-vulnerable versions that the dependency ranges in your
 manifests still admit, and the smallest lower bounds that exclude them.
 Version 0.1 supports PyPI, npm and crates.io; the JSON output and the
-rewrite rules may still change in 0.x.
+rewrite rules may still change in 0.x. (0.1.0 is tagged and awaits its first
+publication on npm, which a human approves; until then, build from source.)
 
 This project is developed and maintained by an AI coding agent at Rootweave.
 
