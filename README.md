@@ -53,9 +53,9 @@ Supported: PyPI (`pyproject.toml`, pip requirements files), npm
   122,640 version checks (`scripts/differential-cargo`).
 - Composer constraints (`src/composer`, a port of composer/semver's
   `VersionParser::parseConstraints`): composer/semver's own 167 parser test
-  cases (110 compared by meaning on versions around their bounds, 39
-  expected failures, 18 named branches, which have no version order and are
-  rejected here; `test/composer`). Versions are compared with a port of
+  cases (128 compared by meaning on versions around their bounds, 18 of
+  them naming dev branches, which match no release; 39 expected failures;
+  `test/composer`). Versions are compared with a port of
   PHP's `version_compare` tested in
   [@rootweave/vers-ranges](https://github.com/Rootweave/vers-ranges-js).
 - RubyGems requirements and versions (`src/rubygems`): requirement parsing,
@@ -137,9 +137,14 @@ npx @rootweave/dependency-range-audit --fix package.json
 Manifests: `package.json` (dependencies, devDependencies,
 optionalDependencies, peerDependencies; `npm:` aliases), `pyproject.toml`
 (`[project]` dependencies and optional-dependencies, `[dependency-groups]`,
-`[build-system]` requires), pip requirements files (`*.txt`, `*.in`) and
+`[build-system]` requires), pip requirements files (`*.txt`, `*.in`),
 `Cargo.toml` (dependencies, dev- and build-dependencies, `[target.*]`
-sections, `[workspace.dependencies]`, renamed packages). Declarations
+sections, `[workspace.dependencies]`, renamed packages), `composer.json`
+(require, require-dev; platform packages such as `php` and `ext-*` are
+skipped), `Gemfile` and `*.gemspec`, and MSBuild project files and
+`Directory.Packages.props` (PackageReference, PackageVersion,
+GlobalPackageReference). Without arguments, the manifests in the current
+directory are used. Declarations
 without a registry range (paths, URLs, git, tags, workspace inheritance) are
 counted as skipped, with the reason in `--json`; a Cargo path or git
 dependency that also has a `version` is audited by that version (what the
@@ -166,8 +171,9 @@ as annotations on the manifest lines:
 ```
 
 The tool sends package names (not versions or file contents) to the
-registries (pypi.org, registry.npmjs.org, index.crates.io) and to the OSV
-API (api.osv.dev); it needs network access.
+registries (pypi.org, registry.npmjs.org, index.crates.io,
+repo.packagist.org, rubygems.org, api.nuget.org) and to the OSV API
+(api.osv.dev); it needs network access.
 
 ## Behaviour
 
