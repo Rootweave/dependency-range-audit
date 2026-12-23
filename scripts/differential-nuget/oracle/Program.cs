@@ -13,6 +13,7 @@ foreach (var c in cases)
     var results = versions.Select(v => NuGetVersion.TryParse(v, out var nv) ? (object?)(ok ? range!.Satisfies(nv) : "valid") : null).ToList();
     var valid = versions.Where(v => NuGetVersion.TryParse(v, out _)).Select(NuGetVersion.Parse).ToList();
     var best = ok ? range!.FindBestMatch(valid)?.ToNormalizedString() : null;
-    output.Add(new object?[] { ok, ok ? range!.ToNormalizedString() : null, results, best });
+    var order = valid.Zip(valid.Skip(1), (a, b) => a.CompareTo(b)).Select(x => Math.Sign(x)).ToList();
+    output.Add(new object?[] { ok, ok ? range!.ToNormalizedString() : null, results, best, order });
 }
 Console.WriteLine(JsonSerializer.Serialize(output));

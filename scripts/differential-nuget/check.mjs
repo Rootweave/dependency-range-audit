@@ -2,7 +2,7 @@
 // Usage: node check.mjs DOTNET COUNT SEED   (build the oracle first: dotnet build -c Release oracle)
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { parseNuGetRange, parseNuGetVersion, nugetSatisfies } from '../../dist/nuget/version.js'
+import { parseNuGetRange, parseNuGetVersion, nugetSatisfies, compareNuGet, nugetBestMatch, formatNuGet } from '../../dist/nuget/version.js'
 
 const [dotnet, count, seed] = [process.argv[2], Number(process.argv[3] ?? 2000), Number(process.argv[4] ?? 1)]
 let state = seed >>> 0
@@ -40,9 +40,16 @@ const expected = JSON.parse(execFileSync(dotnet, [oracle], { input: JSON.stringi
 let failures = 0
 const fail = (...a) => { if (failures++ < 12) console.log(...a) }
 cases.forEach(([text, versions], i) => {
-  const [valid, , results] = expected[i]
+  const [valid, , results, best, order] = expected[i]
+  const ok = versions.map(parseNuGetVersion).filter((v) => v !== null)
+  ok.slice(1).forEach((b, j) => { if (compareNuGet(ok[j], b) !== order[j]) fail('order', JSON.stringify(versions), j) })
   const r = parseNuGetRange(text)
   if ((r !== null) !== valid) return fail('range validity', JSON.stringify(text), r !== null, valid)
+  if (r !== null) {
+    const mine = nugetBestMatch(r, ok)
+    const got = mine === null ? null : formatNuGet(mine)
+    if (got !== best) fail('best match', JSON.stringify(text), JSON.stringify(versions), got, best)
+  }
   versions.forEach((v, j) => {
     const pv = parseNuGetVersion(v)
     const got = pv === null ? null : r === null ? 'valid' : nugetSatisfies(r, pv)

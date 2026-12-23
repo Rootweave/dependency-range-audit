@@ -157,3 +157,40 @@ export function nugetSatisfies (range: NuGetRange, v: NuGetVersion): boolean {
   }
   return true
 }
+
+/** Whether NuGet considers pre-releases for the range: a pre-release bound, or a floating pre-release. */
+export const nugetAllowsPrerelease = (range: NuGetRange): boolean =>
+  (range.min !== null && isNuGetPrerelease(range.min)) || (range.max !== null && isNuGetPrerelease(range.max)) ||
+  (range.float !== null && range.float.releasePrefix !== null)
+
+/** Whether a version is a candidate for the range in NuGet's resolution (Satisfies, pre-releases only if allowed). */
+export const nugetAdmits = (range: NuGetRange, v: NuGetVersion): boolean =>
+  nugetSatisfies(range, v) && (!isNuGetPrerelease(v) || nugetAllowsPrerelease(range))
+
+/** Whether a version matches the floating part of a range ("1.*" matches 1.x, "1.0.0-beta*" matches 1.0.0-beta...). */
+function matchesFloat (f: Float, v: NuGetVersion): boolean {
+  for (let i = 0; i < f.prefix.length; i++) if ((v.parts[i] ?? 0n) !== f.prefix[i]) return false
+  if (!f.numberFloat) for (let i = f.prefix.length; i < 4; i++) if ((v.parts[i] ?? 0n) !== 0n) return false
+  // The release of the same version also matches a floating pre-release (1.0.0 for 1.0.0-beta*).
+  // A numeric float (1.*) matches releases only.
+  if (f.releasePrefix === null) return v.release.length === 0
+  if (f.releasePrefix === '' || v.release.length === 0) return true
+  return v.release.join('.').toLowerCase().startsWith(f.releasePrefix.toLowerCase())
+}
+
+/**
+ * VersionRange.FindBestMatch: for a fixed range the lowest candidate (what NuGet installs), for a floating range the
+ * highest candidate that matches the float (or, if none does, the lowest candidate above it).
+ */
+export function nugetBestMatch (range: NuGetRange, versions: NuGetVersion[]): NuGetVersion | null {
+  const candidates = versions.filter((v) => nugetAdmits(range, v)).sort(compareNuGet)
+  if (candidates.length === 0) return null
+  if (range.float === null) return candidates[0] as NuGetVersion
+  const floating = candidates.filter((v) => matchesFloat(range.float as Float, v))
+  return floating.length > 0 ? floating[floating.length - 1] as NuGetVersion : candidates[0] as NuGetVersion
+}
+
+export function formatNuGet (v: NuGetVersion): string {
+  const parts = v.parts.length === 4 && v.parts[3] === 0n ? v.parts.slice(0, 3) : v.parts
+  return parts.join('.') + (v.release.length > 0 ? '-' + v.release.join('.') : '')
+}
