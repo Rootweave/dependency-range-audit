@@ -82,6 +82,7 @@ Supported: PyPI (`pyproject.toml`, pip requirements files), npm
   | npm | 1,252 | 124 | 110 | 14 |
   | crates.io | 1,295 | 166 | 137 | 29 |
   | Packagist (after 0.1.0; `require` of 200 popular packages) | 354 | 25 | 25 | 0 |
+  | RubyGems (after 0.1.0; runtime dependencies of 200 gems crawled from widely used ones) | 266 | 59 | 59 | 0 |
 
   Every suggested rewrite was verified to admit exactly the intended
   versions; the run raised no errors. These numbers count advisories that

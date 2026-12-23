@@ -1,12 +1,13 @@
 // Audits the declared dependencies of popular packages: the Requires-Dist of the top PyPI projects (latest release)
 // and the dependencies of popular npm packages (latest version). Prints statistics and writes all findings.
-// Usage: node run.mjs PYPI_COUNT NPM_COUNT OUT.json [CRATES_COUNT] [PACKAGIST_COUNT]
+// Usage: node run.mjs PYPI_COUNT NPM_COUNT OUT.json [CRATES_COUNT] [PACKAGIST_COUNT] [GEMS_COUNT]
 import { writeFileSync } from 'node:fs'
 import semver from 'semver'
 import { auditDeclared, onlineSources, readRequirementList, readPackageJson, readComposerJson, packagistVersions, cratesIndexPath } from '../../dist/index.js'
 
 const [pypiCount, npmCount, out, cratesCount] = [Number(process.argv[2]), Number(process.argv[3]), process.argv[4], Number(process.argv[5] ?? 0)]
 const packagistCount = Number(process.argv[6] ?? 0)
+const gemsCount = Number(process.argv[7] ?? 0)
 const UA = { 'User-Agent': 'dependency-range-audit (https://github.com/Rootweave/dependency-range-audit)' }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const getJson = async (url) => {
@@ -107,6 +108,26 @@ if (packagistCount > 0) {
       if (latest === undefined) continue
       const e = readComposerJson(JSON.stringify({ require: latest.require ?? {} }), `packagist:${name}@${latest.version}`)
       declared.push(...e.declared); skipped.push(...e.skipped)
+    } catch (error) { console.error(name, error.message) }
+  }
+}
+if (gemsCount > 0) {
+  // rubygems.org lists no most-downloaded gems; crawl breadth-first from widely used ones (runtime dependencies).
+  const seeds = ['rails', 'rack', 'puma', 'nokogiri', 'devise', 'sidekiq', 'rspec', 'rubocop', 'faraday', 'aws-sdk-core', 'jekyll', 'sinatra', 'pg', 'redis', 'capybara', 'factory_bot', 'httparty', 'grape', 'sprockets', 'thor']
+  const seen = new Set(seeds)
+  const queue = [...seeds]
+  let done = 0
+  while (queue.length > 0 && done < gemsCount) {
+    const name = queue.shift()
+    try {
+      const meta = await getJson(`https://rubygems.org/api/v1/gems/${encodeURIComponent(name)}.json`)
+      done++
+      for (const dep of meta.dependencies?.runtime ?? []) {
+        const range = dep.requirements.split(',').map((r) => r.trim()).filter((r) => r !== '>= 0').join(', ')
+        declared.push({ ecosystem: 'RubyGems', name: dep.name, range, file: `gem:${name}@${meta.version}`, section: 'runtime', line: 0, text: `${dep.name} ${dep.requirements}`, withRange: (x) => `${dep.name} ${x}` })
+        if (!seen.has(dep.name)) { seen.add(dep.name); queue.push(dep.name) }
+      }
+      await sleep(100)
     } catch (error) { console.error(name, error.message) }
   }
 }
