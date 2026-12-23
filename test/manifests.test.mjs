@@ -54,3 +54,14 @@ test('package.json', () => {
   assert.equal(skipped.length, 3)
   assert.throws(() => readManifest('', 'Cargo.toml'))
 })
+
+test('review 1, F3 and F6: comment lines end continuations; attached option values', () => {
+  const { declared, skipped } = readRequirementsTxt('# pinned below \\\nrequests>=2.0\nflask>=1 \\\n  # note\nrich\n-rother.txt\n-cc.txt\n-eflask\npkg>=1,\n', 'requirements.txt')
+  assert.deepEqual(declared.map((d) => [d.name, d.range]), [['requests', '>=2.0'], ['flask', '>=1'], ['rich', ''], ['pkg', '>=1,']])
+  assert.equal(skipped.length, 3)
+})
+
+test('review 1, F9: package.json lines are found in their own section', () => {
+  const { declared } = readPackageJson('{\n  "name": "react",\n  "dependencies": {\n    "react": "^1.0.0"\n  }\n}\n', 'package.json')
+  assert.equal(declared[0].line, 4)
+})

@@ -1,6 +1,6 @@
 // What a range admits in each ecosystem, and how to raise its lower bound in the ecosystem's own syntax.
 import semver from 'semver'
-import { filterVersions, parseSpecifiers, type Clause } from './pypi/specifier.js'
+import { filterVersions, isPinned, namesPrerelease, parseSpecifiers, type Clause } from './pypi/specifier.js'
 import { compareParsed, compareVersions as comparePep440, isPrerelease, parseVersion } from './pypi/version.js'
 import { normalizeName as normalizePypiName } from './pypi/requirement.js'
 
@@ -42,10 +42,12 @@ const sameList = (a: string[], b: string[]): boolean => a.length === b.length &&
 
 function pypiAdmitted (range: string, published: PublishedVersion[]): string[] {
   const clauses = parseSpecifiers(range)
+  // pip drops versions that are not PEP 440, filters the rest with the specifier set (yanked ones included), and
+  // then skips yanked releases unless every match is yanked and the set pins a version (PEP 592).
   const valid = published.filter((p) => parseVersion(p.version) !== null)
-  // pip drops versions that are not PEP 440 and ranks yanked releases last: it takes one only if nothing else matches.
-  let result = filterVersions(clauses, valid.filter((p) => p.yanked !== true).map((p) => p.version))
-  if (result.length === 0) result = filterVersions(clauses, valid.map((p) => p.version))
+  const yanked = new Set(valid.filter((p) => p.yanked === true).map((p) => p.version))
+  let result = filterVersions(clauses, valid.map((p) => p.version))
+  if (!(result.length > 0 && result.every((v) => yanked.has(v)) && isPinned(clauses))) result = result.filter((v) => !yanked.has(v))
   return sortAscending(pypi, result)
 }
 
@@ -66,6 +68,11 @@ function pypiRaiseFloor (range: string, floor: string, published: PublishedVersi
   const f = parseVersion(floor)
   if (f === null) return null
   const expected = pypiAdmitted(range, published).filter((v) => comparePep440(v, floor) >= 0)
+  // A clause naming a pre-release admits pre-releases for the whole set: a rewrite must not add or remove one, or
+  // it would behave differently on versions published later. So a pre-release floor is only added, never
+  // substituted, and only if the range already names a pre-release.
+  const pre = namesPrerelease(clauses)
+  if (isPrerelease(f) && !pre) return null
   const candidates: string[] = []
   // 1. Raise an existing lower bound in place.
   for (const c of clauses) {
@@ -82,11 +89,16 @@ function pypiRaiseFloor (range: string, floor: string, published: PublishedVersi
     const padded = [...fr, ...Array<string>(n - fr.length).fill('0')]
     candidates.push(joinClauses(range, clauses, new Map([[c, `~=${padded.join('.')}`]])))
   }
-  // 3. Add a lower bound.
-  candidates.push(clauses.length === 0 ? `>=${floor}` : `${range},>=${floor}`)
+  // 3. Add a lower bound (after a trailing comma, if there is one).
+  let body = range.trimEnd()
+  if (body.endsWith(',')) body = body.slice(0, -1).trimEnd()
+  candidates.push(clauses.length === 0 ? `>=${floor}` : `${body},>=${floor}`)
   for (const candidate of candidates) {
     let got: string[]
-    try { got = pypiAdmitted(candidate, published) } catch { continue }
+    try {
+      if (namesPrerelease(parseSpecifiers(candidate)) !== pre) continue
+      got = pypiAdmitted(candidate, published)
+    } catch { continue }
     if (sameList(got, expected)) return candidate
   }
   return null
@@ -158,9 +170,10 @@ function npmRaiseFloor (range: string, floor: string, published: PublishedVersio
     const text = alt.trim()
     let r: semver.Range
     try { r = new semver.Range(text === '' ? '*' : text) } catch { return null }
-    // Alternatives entirely below the floor are dropped; those entirely above it are kept as written.
-    if (!semver.intersects(r, bound)) continue
-    if (semver.subset(r, bound)) { kept.push(text); continue }
+    // Alternatives entirely below the floor are dropped; those entirely above it are kept as written. Both
+    // decisions include pre-releases, which node-semver's defaults would leave out of the comparison.
+    if (!semver.intersects(r, bound, { includePrerelease: true })) continue
+    if (semver.subset(r, bound, { includePrerelease: true })) { kept.push(text); continue }
     const target = `${r.range === '' ? '*' : r.range} ${bound}`
     const found = alternativeCandidates(text, floor).find((c) => {
       try {

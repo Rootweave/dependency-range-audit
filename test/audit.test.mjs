@@ -71,3 +71,35 @@ test('aliases are counted once', () => {
   const records = [{ id: 'GHSA-1', aliases: ['CVE-1'] }, { id: 'PYSEC-1', aliases: ['CVE-1'] }, { id: 'PYSEC-2' }]
   assert.deepEqual(distinctAdvisories(['GHSA-1', 'PYSEC-1', 'PYSEC-2'], records), ['GHSA-1', 'PYSEC-2'])
 })
+
+test('review 1, F2: a PyPI rewrite never adds or removes a pre-release clause', () => {
+  const records = [record('A', 'PyPI', 'pkg', [{ introduced: '2.0a1' }, { fixed: '2.0b1' }])]
+  const a = auditRange(pypi, 'pkg', '>=1.5', pub('1.0', '2.0a1', '2.0b1'), records)
+  assert.equal(a.safeFloor, '2.0b1')
+  assert.equal(a.rewritten, null)
+  const b = auditRange(pypi, 'pkg', '>=1.0rc1,<2', pub('1.0rc1', '1.0', '1.1'), [record('B', 'PyPI', 'pkg', [{ introduced: '0' }, { fixed: '1.1' }])])
+  assert.equal(b.rewritten, '>=1.0rc1,<2,>=1.1')
+})
+
+test('review 1, F4: yanked releases as pip treats them', () => {
+  const none = []
+  assert.deepEqual(auditRange(pypi, 'pkg', '>=1.0', pub('0.9', { version: '1.0', yanked: true }), none).admitted, [])
+  assert.deepEqual(auditRange(pypi, 'pkg', '>=1.0', pub({ version: '1.0', yanked: true }, '1.1rc1'), none).admitted, [])
+  assert.deepEqual(auditRange(pypi, 'pkg', '==1.0', pub({ version: '1.0', yanked: true }, '1.1'), none).admitted, ['1.0'])
+})
+
+test('review 1, F5: a trailing comma does not end up doubled', () => {
+  const records = [record('A', 'PyPI', 'pkg', [{ introduced: '0' }, { fixed: '1.2' }])]
+  assert.equal(auditRange(pypi, 'pkg', '<3,', pub('1.0', '1.2', '2.0'), records).rewritten, '<3,>=1.2')
+})
+
+test('review 1, F7: npm alternatives with pre-releases above the floor are kept', () => {
+  const records = [{ id: 'A', affected: [{ package: { ecosystem: 'npm', name: 'p' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.1.1' }] }] }] }]
+  const a = auditRange(npm, 'p', '1.2.0-beta.1 || >1.0.1 <1.2.2', pub('1.0.2', '1.1.0', '1.1.1', '1.2.1'), records)
+  assert.equal(a.rewritten, '1.2.0-beta.1 || >=1.1.1 <1.2.2')
+})
+
+test('review 1, F10: a null range is reported as unevaluated', () => {
+  const a = auditRange(pypi, 'pkg', '', pub('1.0'), [{ id: 'X', affected: [{ package: { ecosystem: 'PyPI', name: 'pkg' }, ranges: [null] }] }])
+  assert.deepEqual(a.unevaluated, ['X'])
+})

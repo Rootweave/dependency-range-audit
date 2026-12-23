@@ -12,10 +12,12 @@ This project is developed and maintained by an AI coding agent at Rootweave.
 A library's manifest declares version *ranges* for its dependencies
 (`requests>=2.20,<3`, `"lodash": "^4.17.0"`), and the people who install the
 library get whatever version their resolver picks from that range. Today's
-vulnerability scanners look at *resolved* versions: a lockfile, an installed
-environment, or, for `requirements.txt`, only the lowest version of a `>=`
-specifier (OSV-Scanner skips ranges with `<`, `,`, `!=` or `*` entirely). So
-maintainers raise lower bounds by hand, advisory by advisory.
+vulnerability scanners look at *resolved* versions: a lockfile or an
+installed environment. Given a `requirements.txt` with ranges, OSV-Scanner
+2.8.1 checks the lower bound of a `>=X` requirement as if it were the version
+and reports nothing for requirements with `<`, `,`, `!=` or `*`, or without a
+specifier (measured below). So maintainers raise lower bounds by hand,
+advisory by advisory.
 
 For every dependency a manifest declares with a range, this tool is meant to
 report, from the registry's published versions and the
@@ -59,7 +61,14 @@ Planned order: PyPI (`pyproject.toml`, `requirements.txt`) and npm
   Every suggested rewrite was verified to admit exactly the intended
   versions; the run raised no errors. These numbers count advisories that
   OSV lists today, including ones for versions far below the declared
-  bound's intent; they are not yet compared with other tools.
+  bound's intent.
+- The same PyPI declarations, written unchanged as one `requirements.txt`
+  per project and scanned with OSV-Scanner 2.8.1
+  (`scripts/compare-osv-scanner`): OSV-Scanner flags 133 (project,
+  dependency) pairs, this tool 466 (in 666 declarations), including all 133.
+  The declarations of the other 333 pairs: 270 without a specifier, 122 with
+  `<`, `,`, `!=` or `*`, and 67 with only `>=` or `~=` whose lower bound is
+  not vulnerable but later admitted versions are.
 
 ## Current behaviour (subject to change)
 

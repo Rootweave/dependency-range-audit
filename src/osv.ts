@@ -54,6 +54,7 @@ function sortedPoints (range: OsvRange, points: Point[], compare: Compare): Poin
 
 /** Whether one range of an OSV `affected` entry contains the version; null if its events cannot be ordered. */
 export function rangeContains (range: OsvRange, version: string, compare: Compare): boolean | null {
+  if (typeof range !== 'object' || range === null) return null
   if (range.type !== 'ECOSYSTEM' && range.type !== 'SEMVER') return false
   const events = Array.isArray(range.events) ? range.events : []
   const limits: string[] = []

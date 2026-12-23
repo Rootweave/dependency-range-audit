@@ -75,7 +75,9 @@ export function parseRequirement (text: string): Requirement {
     specifier = raw.trim()
     specifierStart = start + lead
     specifierEnd = specifierStart + specifier.length
-    if (specifier !== '' && specifier.split(',').some((c) => c.trim() === '')) fail('empty specifier clause')
+    // packaging accepts one trailing comma ("requests>=2.0,"), not empty clauses elsewhere.
+    const parts = specifier.split(',')
+    if (specifier !== '' && parts.some((c, i) => c.trim() === '' && !(i === parts.length - 1 && i > 0))) fail('empty specifier clause')
     parseSpecifiers(specifier)
     rest = text.slice(end)
   }

@@ -31,11 +31,21 @@ export interface Skipped {
 
 export interface ManifestEntries { declared: Declared[], skipped: Skipped[] }
 
-function lineOf (text: string, index: number): number {
-  if (index < 0) return 0
-  let line = 1
-  for (let i = 0; i < index; i++) if (text.charCodeAt(i) === 10) line++
-  return line
+/** Line numbers of offsets, by binary search over the line starts (computed once). */
+function lineIndex (text: string): (index: number) => number {
+  const starts = [0]
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1)
+  return (index) => {
+    if (index < 0) return 0
+    let lo = 0
+    let hi = starts.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if ((starts[mid] as number) <= index) lo = mid
+      else hi = mid - 1
+    }
+    return lo + 1
+  }
 }
 
 function fromRequirement (requirement: string, file: string, section: string, line: number, out: ManifestEntries): void {
@@ -81,11 +91,30 @@ export function readRequirementList (requirements: string[], file: string, secti
 export function readRequirementsTxt (content: string, file: string): ManifestEntries {
   const out: ManifestEntries = { declared: [], skipped: [] }
   const lines = content.split(/\r?\n/)
+  const isComment = (l: string): boolean => /^\s*#/.test(l)
+  // pip's backslash rule: strip all leading and trailing backslashes of a continued line (line.strip("\\")).
+  const stripBackslashes = (l: string): string => {
+    let a = 0
+    let b = l.length
+    while (a < b && l[a] === '\\') a++
+    while (b > a && l[b - 1] === '\\') b--
+    return l.slice(a, b)
+  }
   for (let i = 0; i < lines.length; i++) {
     const first = i + 1
     let line = lines[i] as string
-    while (line.endsWith('\\') && i + 1 < lines.length) {
-      line = line.slice(0, -1) + (lines[++i] as string)
+    // pip's join_lines: a line ending in a backslash continues on the next line, unless it is a comment line; a
+    // comment line also ends a continuation.
+    if (line.endsWith('\\') && !isComment(line)) {
+      let joined = stripBackslashes(line)
+      while (i + 1 < lines.length) {
+        const next = lines[++i] as string
+        if (isComment(next)) break
+        if (next.endsWith('\\')) { joined += stripBackslashes(next); continue }
+        joined += next
+        break
+      }
+      line = joined
     }
     // pip's comment rule: '#' at the start of the line or after whitespace.
     const hash = line.search(/(^|\s)#/)
@@ -93,9 +122,9 @@ export function readRequirementsTxt (content: string, file: string): ManifestEnt
     const text = line.trim()
     if (text === '') continue
     if (text.startsWith('-')) {
-      if (/^(-r|--requirement|-c|--constraint)\b/.test(text)) {
+      if (/^(-[rc]|--requirement|--constraint)/.test(text)) {
         out.skipped.push({ file, section: 'requirements', line: first, text, reason: 'an included file is not followed; audit it separately' })
-      } else if (/^(-e|--editable)\b/.test(text)) {
+      } else if (/^(-e|--editable)/.test(text)) {
         out.skipped.push({ file, section: 'requirements', line: first, text, reason: 'an editable requirement has no version range' })
       }
       continue
@@ -121,13 +150,13 @@ export function readRequirementsTxt (content: string, file: string): ManifestEnt
 export function readPyproject (content: string, file: string): ManifestEntries {
   const out: ManifestEntries = { declared: [], skipped: [] }
   const data = parseToml(content) as Record<string, unknown>
-  const used = new Set<number>()
+  const lineOf = lineIndex(content)
+  const next = new Map<string, number>()
   const locate = (requirement: string): number => {
-    // The line of the first string literal with this text that no other entry claimed (for reporting only).
+    // The line of the next string literal with this text (for reporting only).
     for (const literal of [JSON.stringify(requirement), `'${requirement}'`, requirement]) {
-      for (let at = content.indexOf(literal); at >= 0; at = content.indexOf(literal, at + 1)) {
-        if (!used.has(at)) { used.add(at); return lineOf(content, at) }
-      }
+      const at = content.indexOf(literal, next.get(literal) ?? 0)
+      if (at >= 0) { next.set(literal, at + 1); return lineOf(at) }
     }
     return 0
   }
@@ -157,17 +186,20 @@ const NPM_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies',
 export function readPackageJson (content: string, file: string): ManifestEntries {
   const out: ManifestEntries = { declared: [], skipped: [] }
   const data = JSON.parse(content) as Record<string, unknown>
+  const lineOf = lineIndex(content)
   for (const section of NPM_SECTIONS) {
     const deps = data[section]
     if (typeof deps !== 'object' || deps === null || Array.isArray(deps)) continue
+    // Line numbers: the key after the section's own key (for reporting only).
+    const sectionAt = content.search(new RegExp(`"${section}"\\s*:\\s*\\{`))
     for (const [key, value] of Object.entries(deps as Record<string, unknown>)) {
-      const keyAt = content.indexOf(JSON.stringify(key))
-      const line = lineOf(content, keyAt)
+      const keyAt = content.indexOf(JSON.stringify(key), Math.max(sectionAt, 0))
+      const line = lineOf(keyAt)
       if (typeof value !== 'string') {
-        out.skipped.push({ file, section, line, text: `${key}: ${JSON.stringify(value)}`, reason: 'not a string' })
+        out.skipped.push({ file, section, line, text: `${JSON.stringify(key)}: ${JSON.stringify(value)}`, reason: 'not a string' })
         continue
       }
-      const text = `"${key}": ${JSON.stringify(value)}`
+      const text = `${JSON.stringify(key)}: ${JSON.stringify(value)}`
       let name = key
       let range = value
       let prefix = ''
@@ -193,7 +225,7 @@ export function readPackageJson (content: string, file: string): ManifestEntries
         section,
         line,
         text,
-        withRange: (r) => `"${key}": ${JSON.stringify(prefix + r)}`
+        withRange: (r) => `${JSON.stringify(key)}: ${JSON.stringify(prefix + r)}`
       })
     }
   }

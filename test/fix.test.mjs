@@ -10,7 +10,7 @@ const sources = {
 }
 
 async function fix (content, file) {
-  const { declared, skipped } = readManifest(content, file)
+  const { declared, skipped } = readManifest(content.replace(/^\uFEFF/, ''), file)
   const report = await auditDeclared(declared, skipped, sources)
   return applyFixes(content, file, report.findings)
 }
@@ -22,12 +22,28 @@ test('requirements files: only whole requirements at the start of a line', async
   assert.equal(r.applied.length, 3)
 })
 
-test('requirements files: a declaration that occurs twice is not changed', async () => {
-  const content = 'pkg>=1.0\npkg>=1.0\n'
-  const r = await fix(content, 'requirements.txt')
-  assert.equal(r.content, content)
-  assert.equal(r.notApplied.length, 2)
-  assert.match(r.notApplied[0].reason, /more than once/)
+test('requirements files: identical declarations are fixed one by one', async () => {
+  const r = await fix('pkg>=1.0\npkg>=1.0\n', 'requirements.txt')
+  assert.equal(r.content, 'pkg>=2.0.0\npkg>=2.0.0\n')
+  assert.equal(r.applied.length, 2)
+})
+
+test('review 1, F1: comments and other tables that contain the same text are not edited', async () => {
+  const comment = '[project]\nname = "x"\n# was "pkg>=1.0" before\ndependencies = [\'pkg>=1.0\']\n'
+  assert.equal((await fix(comment, 'pyproject.toml')).content, '[project]\nname = "x"\n# was "pkg>=1.0" before\ndependencies = [\'pkg>=2.0.0\']\n')
+  const table = '[project]\nname = "x"\ndependencies = [\'pkg>=1.0\']\n[tool.notes]\nold = "pkg>=1.0"\n'
+  assert.equal((await fix(table, 'pyproject.toml')).content, '[project]\nname = "x"\ndependencies = [\'pkg>=2.0.0\']\n[tool.notes]\nold = "pkg>=1.0"\n')
+  const json = '{"overrides": {"pkg": "^1.0.0 || ^2.0.0"}, "dependencies": {"pkg": "^1.0.0 \\u007c| ^2.0.0"}}'
+  const r = await fix(json, 'package.json')
+  assert.equal(r.content, json, 'the escaped declaration is not found, and the override is not touched')
+  assert.equal(r.notApplied.length, 1)
+})
+
+test('review 1, F8 and F11: keys with quotes, byte order marks', async () => {
+  const json = '{"dependencies": {"my\\"pkg": "npm:pkg@^1.0.0 || ^2.0.0"}}'
+  assert.equal((await fix(json, 'package.json')).content, '{"dependencies": {"my\\"pkg": "npm:pkg@^2.0.0"}}')
+  const bom = String.fromCharCode(0xfeff) + 'pkg>=1.0\n'
+  assert.equal((await fix(bom, 'requirements.txt')).content, String.fromCharCode(0xfeff) + 'pkg>=2.0.0\n')
 })
 
 test('pyproject.toml: basic and literal strings', async () => {

@@ -142,7 +142,12 @@ function clauseAllowsPrereleases (clause: Clause): boolean {
   return isPrerelease(versionOf(clause.version))
 }
 
-export interface Candidate { text: string, version: Pep440Version }
+/** Whether the set admits pre-releases because a clause names one (packaging's SpecifierSet.prereleases). */
+export const namesPrerelease = (clauses: Clause[]): boolean => clauses.some(clauseAllowsPrereleases)
+
+/** pip's is_pinned: an == clause without a wildcard, or an === clause. */
+export const isPinned = (clauses: Clause[]): boolean =>
+  clauses.some((c) => c.operator === '===' || (c.operator === '==' && !c.version.endsWith('.*')))
 
 /**
  * The versions a specifier set admits, in the given order: SpecifierSet(text).filter(versions) of packaging 26.

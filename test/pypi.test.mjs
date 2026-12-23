@@ -49,7 +49,10 @@ test('PEP 508 requirements', () => {
   assert.equal(text.slice(s.specifierStart, s.specifierEnd), '>=2.20')
   assert.equal(parseRequirement('pkg @ https://example.com/pkg.whl ; os_name == "nt"').url, 'https://example.com/pkg.whl')
   assert.equal(parseRequirement('pkg').specifier, '')
-  assert.throws(() => parseRequirement('pkg >=1,'), SpecifierError)
+  // packaging 26.4 accepts one trailing comma, nothing else empty.
+  assert.equal(parseRequirement('pkg >=1,').specifier, '>=1,')
+  assert.equal(parseRequirement('pkg (>=1,)').specifier, '>=1,')
+  for (const bad of ['pkg >=1,,', 'pkg ,', 'pkg ,>=1']) assert.throws(() => parseRequirement(bad), SpecifierError, bad)
   assert.throws(() => parseRequirement('-pkg'), SpecifierError)
   assert.equal(normalizeName('Foo.Bar__baz'), 'foo-bar-baz')
 })
