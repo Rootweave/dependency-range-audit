@@ -40,7 +40,7 @@ export async function auditDeclared (declared: Declared[], skipped: Skipped[], s
     const eco = ecosystems[d.ecosystem]
     try {
       const [published, records] = await Promise.all([sources.versions(d.ecosystem, d.name), sources.advisories(d.ecosystem, d.name)])
-      const audit = auditRange(eco, d.name, d.range, published, records)
+      const audit = auditRange(eco, d.name, d.range, published, records, d.context)
       const suggestion = audit.rewritten === null ? null : d.withRange(audit.rewritten)
       const seriesSuggestions = audit.seriesFloors.map((s) => (s.rewritten === null ? null : d.withRange(s.rewritten)))
       return { finding: { declared: plain(d), audit, suggestion, seriesSuggestions } }

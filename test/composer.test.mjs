@@ -43,20 +43,15 @@ test('composer/semver parse vectors', () => {
       continue
     }
     const expected = toSet(v.expected)
-    if (JSON.stringify(v.expected).includes('dev-')) {
-      // Named branches have no version order; such constraints are rejected here.
-      assert.throws(() => parseConstraints(v.input), undefined, v.input)
-      branches++
-      continue
-    }
+    if (JSON.stringify(v.expected).includes('dev-')) branches++
     const mine = parseConstraints(v.input)
     for (const p of probes([expected, mine])) {
       assert.equal(satisfiesNormalized(mine, p), satisfiesNormalized(expected, p), `${v.input} on ${p}`)
     }
     compared++
   }
-  assert.ok(compared > 100, `compared ${compared}`)
-  assert.ok(branches < 20, `branches ${branches}`)
+  assert.ok(compared > 120, `compared ${compared}`)
+  assert.ok(branches > 10, `branches ${branches}`)
 })
 
 test('stability', () => {

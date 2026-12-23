@@ -190,3 +190,23 @@ test('review 4: Bundler falls back to pre-releases when no release matches', asy
   assert.deepEqual(auditRange(rubygems, 'g', '', pub('0.1.0.pre'), []).admitted, ['0.1.0.pre'])
   assert.deepEqual(auditRange(rubygems, 'g', '>= 2.0', pub('2.0.0', '3.0.0.beta'), []).admitted, ['2.0.0'])
 })
+
+test('review 3: Composer root stability, branches in alternatives, flags and aliases, long constraints', async () => {
+  const { packagist, readComposerJson } = await import('../dist/index.js')
+  const { parseConstraints } = await import('../dist/composer/constraint.js')
+  const versions = pub('1.0.0-RC1', '1.0.0', '2.0.0', '2.1.0-beta1')
+  assert.deepEqual(auditRange(packagist, 'v/p', '1.0.0-RC1', versions, []).admitted, ['1.0.0-RC1'])
+  assert.deepEqual(auditRange(packagist, 'v/p', '^2.0@beta', versions, []).admitted, ['2.0.0', '2.1.0-beta1'])
+  assert.deepEqual(auditRange(packagist, 'v/p', '^2.0', versions, [], { minimumStability: 'beta' }).admitted, ['2.0.0', '2.1.0-beta1'])
+  // Composer infers the stability dev from a requirement that names a dev branch.
+  assert.deepEqual(auditRange(packagist, 'v/p', '^1.0 || dev-main', versions, []).admitted, ['1.0.0-RC1', '1.0.0'])
+  assert.deepEqual(auditRange(packagist, 'v/p', '^1.0 || ^2.0', versions, []).admitted, ['1.0.0', '2.0.0'])
+  assert.equal(packagist.raiseFloor('>=1.0@dev', '1.0.0', versions), null, 'flags are not dropped by a rewrite')
+  assert.doesNotThrow(() => parseConstraints('>= 2.0@dev'))
+  assert.doesNotThrow(() => parseConstraints('>= 1.0 as 2.0'))
+  assert.throws(() => parseConstraints('^1.0' + ' '.repeat(2000) + '|| ^2.0'))
+  assert.equal(packagist.series('1.01.5'), packagist.series('1.1.0'))
+  const { declared, skipped } = readComposerJson(JSON.stringify({ 'minimum-stability': 'dev', require: { 'a/b': 'dev-main', 'c/d': '^1.0 || dev-main' } }), 'composer.json')
+  assert.deepEqual(declared.map((d) => [d.name, d.context]), [['c/d', { minimumStability: 'dev' }]])
+  assert.equal(skipped.length, 1)
+})

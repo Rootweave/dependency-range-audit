@@ -98,7 +98,8 @@ export function npmVersions (data: unknown): PublishedVersion[] {
  */
 export function packagistVersions (data: unknown, name: string): PublishedVersion[] {
   if (!isObject(data) || !isObject(data.packages)) throw new SourceError('unexpected Packagist response')
-  const entries = data.packages[name] ?? Object.values(data.packages)[0]
+  const entries = data.packages[name]
+  if (entries === undefined) return []
   if (!Array.isArray(entries)) throw new SourceError('unexpected Packagist response')
   const out: PublishedVersion[] = []
   let current: Record<string, unknown> = {}

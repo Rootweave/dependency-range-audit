@@ -161,8 +161,9 @@ requirements.txt:3 [requirements] requests>=2.20
   node-semver's `satisfies` for npm, the semver crate's `matches` for
   Cargo (yanked crates are not admitted, as Cargo does not pick them for a
   new resolution), composer/semver's matching of normalized versions for
-  Packagist (stable releases only, Composer's default minimum-stability for
-  the consumers of a library), `Gem::Requirement#satisfied_by?` for
+  Packagist (with the stabilities Composer accepts for the root package:
+  composer.json's `minimum-stability`, `@beta`-style flags and the stability
+  of a version a requirement names; stable releases otherwise), `Gem::Requirement#satisfied_by?` for
   RubyGems (pre-releases only if a requirement names one, as Bundler does).
   Gemfile and gemspec declarations are read when their arguments are string
   literals on one line; others are listed as skipped.
@@ -206,6 +207,13 @@ requirements.txt:3 [requirements] requests>=2.20
 - npm: deprecated versions count as admitted (npm still installs them);
   `overrides` and workspaces are not read. Cargo: only crates.io; workspace
   inheritance is listed as skipped.
+- Packagist: requirements that admit pre-releases get no rewrite (the checks
+  cover stable releases); composer/semver's merging of OR alternatives
+  (which can make `>=3.0 <2.0 || ^2.0` admit nothing) is not reproduced;
+  versions tagged with an uppercase `V` are compared as osv.dev compares them.
+- RubyGems: `Gemfile` and gemspec calls are read line by line when their
+  arguments are string literals; other forms (variables, calls across
+  lines, gems inside `source`/`git`/`path` blocks) are listed as skipped.
 - Release series are the first two version numbers; projects whose
   maintained lines are organized differently get less useful series floors.
 - A rewritten Cargo requirement is checked on the published versions and on

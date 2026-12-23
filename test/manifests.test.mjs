@@ -173,3 +173,8 @@ test('review 4: gemspec block variable `gem`, source blocks, options, comments, 
   assert.deepEqual(g.declared.map((d) => d.name), ['rspec', 'f'])
   assert.deepEqual(g.skipped.map((s) => s.text.slice(0, 18)), ['gem "private-a"', 'gem "c", gist: "12', 'gem "d", :gitlab =', 'gem "e", corp: "x/', 'gem "g", ">= 1, < ', 'gem "h", ">= 1.0" ', 'gem("i", ">= 1",', 'gem "l"; gem "m"'])
 })
+
+test('review 3, L7: a Packagist response without the package gives no versions', async () => {
+  const { packagistVersions } = await import('../dist/index.js')
+  assert.deepEqual(packagistVersions({ packages: { 'other/pkg': [{ version: '1.0.0' }] } }, 'v/p'), [])
+})

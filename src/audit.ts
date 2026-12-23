@@ -1,6 +1,6 @@
 // The audit of one declared range: which admitted versions are known to be vulnerable, and the smallest lower bound
 // that leaves none of them admitted.
-import type { Ecosystem, PublishedVersion } from './ecosystems.js'
+import type { AuditContext, Ecosystem, PublishedVersion } from './ecosystems.js'
 import { affects, type OsvRecord } from './osv.js'
 
 export interface VulnerableVersion {
@@ -91,8 +91,8 @@ export interface SeriesFloor {
   stillVulnerable: string[]
 }
 
-export function auditRange (eco: Ecosystem, name: string, range: string, published: PublishedVersion[], records: OsvRecord[]): RangeAudit {
-  const admitted = eco.admitted(range, published)
+export function auditRange (eco: Ecosystem, name: string, range: string, published: PublishedVersion[], records: OsvRecord[], context?: AuditContext): RangeAudit {
+  const admitted = eco.admitted(range, published, context)
   const options = { ecosystem: eco.osv, name, normalizeName: eco.normalizeName, compare: eco.compare, same: eco.same }
   const unevaluated = new Set<string>()
   const advisoriesOf = (version: string): string[] => {
@@ -159,7 +159,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     seriesFloors.push({
       series,
       floor: candidate,
-      rewritten: eco.raiseFloor(range, candidate, published),
+      rewritten: eco.raiseFloor(range, candidate, published, context),
       requiresPython: requiresPythonOf(candidate),
       stillVulnerable
     })
@@ -169,7 +169,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     seriesFloors,
     status: 'raise-floor',
     safeFloor: floor,
-    rewritten: eco.raiseFloor(range, floor, published),
+    rewritten: eco.raiseFloor(range, floor, published, context),
     requiresPython: requiresPythonOf(floor),
     unevaluated: [...unevaluated].sort()
   }

@@ -21,7 +21,7 @@ const TILDE = new RegExp(`^~>?${VERSION}$`, 'i')
 const CARET = new RegExp(`^\\^${VERSION}$`, 'i')
 const XRANGE = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.[xX*])+$/
 const HYPHEN = new RegExp(`^(${VERSION}) +- +(${VERSION})$`, 'i')
-const BASIC = /^(<>|!=|>=?|<=?|==?)?\s*([\s\S]*)$/
+const BASIC = /^(<>|!=|>=?|<=?|==?)?[ \t\n\v\f\r]*([\s\S]*)$/
 const MOD_SUFFIX = new RegExp(`-${MOD}$`, 'i')
 const STABILITY_SUFFIX = new RegExp(`${MOD}$`, 'i')
 
@@ -55,7 +55,13 @@ function manipulate (matches: Array<string | undefined>, position: number, incre
   return `${m[1] as string}.${m[2] as string}.${m[3] as string}.${m[4] as string}`
 }
 
-const normalize = (version: string): string => {
+const normalize = (input: string): string => {
+  // VersionParser::normalize first drops an alias ("1.0 as 2.0") and a stability flag ("2.0@dev").
+  let version = input
+  const alias = /^([^,\s]+) +as +([^,\s]+)$/.exec(version)
+  if (alias !== null) version = alias[1] as string
+  const flag = /@(?:stable|RC|beta|alpha|dev)$/i.exec(version)
+  if (flag !== null) version = version.slice(0, version.length - flag[0].length)
   try {
     return normalizeComposer(version)
   } catch (error) {
@@ -120,10 +126,12 @@ function parseOne (input: string): Simple[] {
   const basic = BASIC.exec(constraint) as RegExpExecArray
   const text = basic[2] as string
   let version: string
+  // A named branch (dev-main, or foobar-dev, which composer/semver reads as dev-foobar) matches no release.
+  if (/^dev-/i.test(text)) return [{ op: OPS[basic[1] || '='] as Op, version: text.toLowerCase().startsWith('dev-') ? text : `dev-${text.slice(4)}` }]
   try {
     version = normalize(text)
   } catch (error) {
-    // composer/semver recovers "foobar-dev" as the branch "dev-foobar": a named branch, which has no version order.
+    if (text.endsWith('-dev') && /^[0-9a-zA-Z./-]+$/.test(text)) return [{ op: OPS[basic[1] || '='] as Op, version: `dev-${text.slice(0, -4)}` }]
     throw new ComposerConstraintError(`could not parse version constraint ${JSON.stringify(input)}: ${(error as Error).message}`)
   }
   const op = (basic[1] ?? '') === '' ? '=' : basic[1] as string
@@ -137,7 +145,10 @@ function parseOne (input: string): Simple[] {
 
 /** VersionParser::parseConstraints: `||` (or `|`) separates alternatives, spaces or commas conjunctions. */
 export function parseConstraints (text: string): ConstraintSet {
-  const ors = phpTrim(text).split(/\s*\|\|?\s*/)
+  // Long constraints are refused: the conjunction split below backtracks over runs of spaces.
+  if (text.length > 1000) throw new ComposerConstraintError('a version constraint longer than 1000 characters')
+  // `\s*\|\|?\s*` without the backtracking: split at the bars, then trim PCRE's whitespace.
+  const ors = phpTrim(text).split(/\|\|?/).map((or) => or.replace(/^[ \t\n\v\f\r]+/, '').replace(/[ \t\n\v\f\r]+$/, ''))
   return ors.map((or) => {
     const ands = or.split(/(?<!^|as|[=>< ,]) *(?<!-)[, ](?!-) *(?!,|as|$)/)
     return ands.flatMap(parseOne)

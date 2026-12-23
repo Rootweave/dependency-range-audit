@@ -20,6 +20,12 @@ export interface PublishedVersion {
   requiresPython?: string
 }
 
+/** What a manifest says beyond the range itself. */
+export interface AuditContext {
+  /** composer.json's minimum-stability (Composer's default: stable). */
+  minimumStability?: string
+}
+
 export interface Ecosystem {
   /** The OSV ecosystem name. */
   osv: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems'
@@ -33,12 +39,12 @@ export interface Ecosystem {
   /** The release series of a version: its first two release numbers (major.minor). */
   series: (version: string) => string
   /** The published versions the range admits, ascending. */
-  admitted: (range: string, published: PublishedVersion[]) => string[]
+  admitted: (range: string, published: PublishedVersion[], context?: AuditContext) => string[]
   /**
    * The range rewritten so that it admits exactly the versions it admits now that are >= floor (on the published
    * versions, and for npm also on all versions, by node-semver's subset check). null if no rewrite is verified.
    */
-  raiseFloor: (range: string, floor: string, published: PublishedVersion[]) => string | null
+  raiseFloor: (range: string, floor: string, published: PublishedVersion[], context?: AuditContext) => string | null
 }
 
 const sortAscending = (eco: Pick<Ecosystem, 'compare'>, versions: string[]): string[] => [...versions].sort(eco.compare)
@@ -322,19 +328,44 @@ export const cargo: Ecosystem = {
 
 // --- Packagist ---
 
+const normalizedCache = new Map<string, string | null>()
 function composerNormalized (version: string): string | null {
-  try { return normalizeComposer(version) } catch { return null }
+  let n = normalizedCache.get(version)
+  if (n === undefined) {
+    try { n = normalizeComposer(version) } catch { n = null }
+    if (normalizedCache.size > 100_000) normalizedCache.clear()
+    normalizedCache.set(version, n)
+  }
+  return n
+}
+
+const STABILITY: Record<string, number> = { stable: 0, rc: 5, beta: 10, alpha: 15, dev: 20 }
+
+/**
+ * The least stable stability Composer accepts for a root requirement (RootPackageLoader): composer.json's
+ * minimum-stability, an explicit @flag, or the stability of the version a simple requirement names ("1.0.0-RC1").
+ */
+export function composerStability (range: string, context?: AuditContext): number {
+  let level = STABILITY[(context?.minimumStability ?? 'stable').toLowerCase()] ?? 0
+  for (const or of range.trim().split(/\|\|?/)) {
+    const part = or.trim()
+    const flag = /@(stable|RC|beta|alpha|dev)$/i.exec(part)
+    if (flag !== null) level = Math.max(level, STABILITY[(flag[1] as string).toLowerCase()] as number)
+    else if (/^[^,\s@]+$/.test(part)) level = Math.max(level, STABILITY[parseStability(part).toLowerCase()] as number)
+  }
+  return level
 }
 
 /** osv.dev's Packagist order: PHP's version_compare on the versions as written, without a leading "v". */
 const composerCompare = (a: string, b: string): number => phpVersionCompare(stripV(phpTrim(a)), stripV(phpTrim(b)))
 
-function composerAdmitted (range: string, published: PublishedVersion[]): string[] {
+function composerAdmitted (range: string, published: PublishedVersion[], context?: AuditContext): string[] {
   const constraints = parseComposer(range)
-  // Composer's default minimum-stability is "stable": a library's consumers get stable releases.
+  // The stabilities Composer accepts for this requirement of the root package (stable by default).
+  const level = composerStability(range, context)
   return sortAscending(packagist, published.map((p) => p.version).filter((v) => {
     const n = composerNormalized(v)
-    return n !== null && parseStability(v) === 'stable' && satisfiesNormalized(constraints, n)
+    return n !== null && (STABILITY[parseStability(v).toLowerCase()] as number) <= level && satisfiesNormalized(constraints, n)
   }))
 }
 
@@ -364,9 +395,11 @@ function composerProbe (sets: ConstraintSet[], floor: string, published: Publish
   return [...out]
 }
 
-function composerRaiseFloor (range: string, floor: string, published: PublishedVersion[]): string | null {
+function composerRaiseFloor (range: string, floor: string, published: PublishedVersion[], context?: AuditContext): string | null {
   const floorNormalized = composerNormalized(floor)
   if (floorNormalized === null || parseStability(floor) !== 'stable') return null
+  // Requirements that admit pre-releases (flags, minimum-stability) are not rewritten: the checks cover stable releases.
+  if (range.includes('@') || composerStability(range, context) > 0) return null
   let original: ConstraintSet
   try { original = parseComposer(range) } catch { return null }
   const f = stripV(floor)
@@ -419,7 +452,7 @@ export const packagist: Ecosystem = {
   },
   series: (v) => {
     const n = composerNormalized(v)
-    return n === null ? v : n.split('.').slice(0, 2).join('.')
+    return n === null ? v : n.split('.').slice(0, 2).map((x) => (/^\d+$/.test(x) ? BigInt(x).toString() : x)).join('.')
   },
   admitted: composerAdmitted,
   raiseFloor: composerRaiseFloor

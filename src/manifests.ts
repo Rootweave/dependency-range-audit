@@ -23,6 +23,8 @@ export interface Declared {
   marker?: string | null
   /** Something the reader should know about this declaration. */
   note?: string
+  /** What the manifest says beyond the range (composer.json's minimum-stability). */
+  context?: { minimumStability?: string }
 }
 
 export interface Skipped {
@@ -356,7 +358,7 @@ export function readComposerJson (content: string, file: string): ManifestEntrie
         out.skipped.push({ file, section, line, text, reason: 'not a string' })
         continue
       }
-      if (!ecosystems.Packagist.isValidRange(value)) {
+      if (!ecosystems.Packagist.isValidRange(value) || value.split(/\|\|?/).every((alt) => /(^|\s)dev-|-dev(@|$|\s)/i.test(alt.trim()) && !/^[~^]?v?\d+(\.\d+)*(\.[xX*])?-dev$/i.test(alt.trim()))) {
         out.skipped.push({ file, section, line, text, reason: 'not a version constraint with a version order (a dev branch?)' })
         continue
       }
@@ -368,7 +370,8 @@ export function readComposerJson (content: string, file: string): ManifestEntrie
         section,
         line,
         text,
-        withRange: (r) => `${JSON.stringify(key)}: ${JSON.stringify(r)}`
+        withRange: (r) => `${JSON.stringify(key)}: ${JSON.stringify(r)}`,
+        ...(typeof data['minimum-stability'] === 'string' ? { context: { minimumStability: data['minimum-stability'] } } : {})
       })
     }
   }

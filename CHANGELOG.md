@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Packagist: `composer.json` (require, require-dev), Composer constraints
-  ported from composer/semver, Packagist metadata, rewrites and `--fix`.
+  ported from composer/semver, Packagist metadata, rewrites and `--fix`;
+  root-package stability (minimum-stability, @flags, named pre-releases).
 - RubyGems: `Gemfile` and `*.gemspec` (literal arguments), `Gem::Requirement`
   semantics, rubygems.org versions, rewrites (`"~> 2.0", ">= 2.2.26"`) and `--fix`.
 
