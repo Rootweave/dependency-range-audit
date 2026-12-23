@@ -40,13 +40,61 @@ Planned order: PyPI (`pyproject.toml`, `requirements.txt`) and npm
   pre-release rules) agree with
   [packaging](https://pypi.org/project/packaging/) 26.4 on 170,000 random
   cases, 90,000 of them with versions next to the specifiers' bounds
-  (`scripts/differential-pypi`).
+  (`scripts/differential-pypi`). npm ranges are evaluated with
+  [node-semver](https://www.npmjs.com/package/semver), npm's own library.
+- OSV evaluation: for every published version of 11 packages (Django,
+  requests, Jinja2, PyYAML, urllib3, Pillow, lodash, minimist, axios,
+  express, ws; 1,697 versions), the advisories found here and the ones
+  osv.dev's API returns for the version are the same: 45,005 of 45,005
+  (version, advisory) pairs (`scripts/compare-osv-api`, 2026-12-23).
+- A first run on real declarations (`scripts/corpus`, 2026-12-23): the
+  `Requires-Dist` of the 300 most downloaded PyPI projects (2,436 ranges) and
+  the dependencies of 300 widely installed npm packages (1,252 ranges):
+
+  | | Ranges | Admit known-vulnerable versions | Fixed by a higher lower bound | No safe version in range |
+  |---|---:|---:|---:|---:|
+  | PyPI | 2,436 | 666 | 624 | 42 |
+  | npm | 1,252 | 124 | 110 | 14 |
+
+  Every suggested rewrite was verified to admit exactly the intended
+  versions; the run raised no errors. These numbers count advisories that
+  OSV lists today, including ones for versions far below the declared
+  bound's intent; they are not yet compared with other tools.
+
+## Current behaviour (subject to change)
+
+```
+$ dependency-range-audit requirements.txt
+requirements.txt:3 [requirements] requests>=2.20
+  admits 26 published versions; 21 known-vulnerable: 2.20.0, 2.20.1, 2.21.0, ... 2.32.4, 2.32.5
+  4 vulnerabilities: GHSA-9hjg-9r4m-mvj7, GHSA-9wx4-h78v-vm56, GHSA-gc5v-m9x4-r6x2, GHSA-j8r2-6x86-q33q
+  smallest safe lower bound: 2.33.0 (Requires-Python >=3.10)
+  suggested: requests>=2.33.0
+```
+
+- A version is *admitted* if the ecosystem's installer could pick it for the
+  range: pip's rules for PyPI (pre-releases only if a clause names one or
+  nothing else matches; yanked releases only if nothing else matches),
+  node-semver's `satisfies` for npm.
+- The *smallest safe lower bound* is the smallest admitted version above
+  every known-vulnerable admitted version, for all advisories together. If
+  the newest admitted version is vulnerable, no lower bound helps; the
+  report names the next safe version outside the range, if there is one.
+- A rewrite is suggested only if it admits exactly the admitted versions at
+  or above the floor (checked on all published versions; for npm also with
+  node-semver's `subset` in both directions). `--fix` writes it into the
+  manifest only where the declaration occurs exactly once.
+- Advisories whose ranges cannot be evaluated (a bound that is not a valid
+  version, such as PyTorch's `2.6.0-cu124`) are reported, not ignored.
+- Markers (`; python_version < "3.8"`) are kept but not evaluated: every
+  declaration is audited.
 
 ## Development
 
 ```
 npm install
 npm test
+node dist/cli.js path/to/requirements.txt
 uv run --no-project --with packaging==26.4 python -I scripts/differential-pypi/generate.py cases.json 30000 1
 node scripts/differential-pypi/check.mjs cases.json
 ```
