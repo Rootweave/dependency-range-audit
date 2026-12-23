@@ -27,7 +27,20 @@ export function pyStrip (s: string): string {
 
 const int = (digits: string): string => digits.replace(/^0+(?=\d)/, '')
 
+const cache = new Map<string, Pep440Version | null>()
+
+/** Parses a version; results are cached (and shared: do not modify them). */
 export function parseVersion (input: string): Pep440Version | null {
+  let v = cache.get(input)
+  if (v === undefined) {
+    v = parseUncached(input)
+    if (cache.size >= 100_000) cache.clear()
+    cache.set(input, v)
+  }
+  return v
+}
+
+function parseUncached (input: string): Pep440Version | null {
   const m = VERSION.exec(pyStrip(input))
   if (m === null) return null
   const [, epoch, release, preL, preN, postN1, postL, postN2, devL, devN, local] = m

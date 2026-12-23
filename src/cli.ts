@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 // dependency-range-audit [--json] [MANIFEST ...]
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { applyFixes } from './fix.js'
 import { readManifest, type Declared, type Skipped } from './manifests.js'
 import { auditDeclared, type Report } from './run.js'
 import { onlineSources } from './sources.js'
 
-const USAGE = `usage: dependency-range-audit [--json] [MANIFEST ...]
+const USAGE = `usage: dependency-range-audit [--json] [--fix] [MANIFEST ...]
 
 Audits the version ranges declared in package.json, pyproject.toml and pip
 requirements files against OSV advisories. Without MANIFEST, uses the ones in
 the current directory. Exit status: 0 if no range admits a known-vulnerable
-version, 1 if one does, 2 on errors.`
+version, 1 if one does, 2 on errors. --fix writes the suggested ranges into
+the manifests (only verified rewrites, only where a declaration is found
+exactly once).`
 
 function summarize (versions: string[]): string {
   if (versions.length <= 6) return versions.join(', ')
@@ -30,10 +33,10 @@ function printText (report: Report): void {
     console.log(`  admits ${a.admitted.length} published versions; ${a.vulnerable.length} known-vulnerable: ${summarize(a.vulnerable.map((v) => v.version))}`)
     console.log(`  ${ids.length} ${ids.length === 1 ? 'vulnerability' : 'vulnerabilities'}: ${ids.length <= 8 ? ids.join(', ') : `${ids.slice(0, 8).join(', ')}, ... (--json lists all)`}`)
     if (a.status === 'raise-floor') {
-      console.log(`  smallest safe lower bound: ${a.safeFloor as string}`)
+      console.log(`  smallest safe lower bound: ${a.safeFloor as string}${a.requiresPython !== null ? ` (Requires-Python ${a.requiresPython})` : ''}`)
       console.log(f.suggestion !== null ? `  suggested: ${f.suggestion}` : '  (no rewrite of the range was verified; raise the lower bound by hand)')
     } else {
-      console.log(`  the newest admitted version is vulnerable; ${a.nextSafeOutside !== null ? `the next safe version, ${a.nextSafeOutside}, is outside the range` : 'no safe newer version is published'}`)
+      console.log(`  the newest admitted version is vulnerable; ${a.nextSafeOutside !== null ? `the next safe version, ${a.nextSafeOutside}${a.requiresPython !== null ? ` (Requires-Python ${a.requiresPython})` : ''}, is outside the range` : 'no safe newer version is published'}`)
     }
     if (a.unevaluated.length > 0) console.log(`  could not evaluate: ${a.unevaluated.join(', ')}`)
   }
@@ -44,9 +47,11 @@ function printText (report: Report): void {
 
 async function main (argv: string[]): Promise<number> {
   let json = false
+  let fix = false
   const files: string[] = []
   for (const arg of argv) {
     if (arg === '--json') json = true
+    else if (arg === '--fix') fix = true
     else if (arg === '-h' || arg === '--help') { console.log(USAGE); return 0 } else if (arg.startsWith('-')) { console.error(`unknown option ${arg}\n${USAGE}`); return 2 } else files.push(arg)
   }
   if (files.length === 0) {
@@ -55,9 +60,12 @@ async function main (argv: string[]): Promise<number> {
   }
   const declared: Declared[] = []
   const skipped: Skipped[] = []
+  const contents = new Map<string, string>()
   for (const file of files) {
     try {
-      const entries = readManifest(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''), file)
+      const content = readFileSync(file, 'utf8')
+      contents.set(file, content)
+      const entries = readManifest(content.replace(/^\uFEFF/, ''), file)
       declared.push(...entries.declared)
       skipped.push(...entries.skipped)
     } catch (error) {
@@ -68,6 +76,15 @@ async function main (argv: string[]): Promise<number> {
   const report = await auditDeclared(declared, skipped, onlineSources())
   if (json) console.log(JSON.stringify(report, null, 2))
   else printText(report)
+  if (fix) {
+    for (const [file, content] of contents) {
+      const result = applyFixes(content, file, report.findings)
+      if (result.applied.length > 0) writeFileSync(file, result.content)
+      const log = json ? console.error : console.log
+      for (const f of result.applied) log(`fixed ${file}:${f.declared.line}: ${f.suggestion as string}`)
+      for (const n of result.notApplied) log(`not fixed ${file}:${n.finding.declared.line}: ${n.reason}`)
+    }
+  }
   if (report.errors.length > 0) return 2
   return report.findings.some((f) => f.audit.vulnerable.length > 0) ? 1 : 0
 }

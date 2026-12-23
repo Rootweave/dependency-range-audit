@@ -49,7 +49,12 @@ export function pypiVersions (data: unknown): PublishedVersion[] {
   const out: PublishedVersion[] = []
   for (const [version, files] of Object.entries(data.releases)) {
     if (!Array.isArray(files) || files.length === 0) continue
-    out.push({ version, yanked: files.every((f) => isObject(f) && f.yanked === true) })
+    const requires = files.find((f) => isObject(f) && typeof f.requires_python === 'string' && f.requires_python !== '') as Record<string, unknown> | undefined
+    out.push({
+      version,
+      yanked: files.every((f) => isObject(f) && f.yanked === true),
+      ...(requires !== undefined ? { requiresPython: requires.requires_python as string } : {})
+    })
   }
   return out
 }

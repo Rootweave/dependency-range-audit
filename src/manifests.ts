@@ -62,10 +62,19 @@ function fromRequirement (requirement: string, file: string, section: string, li
     marker: req.marker,
     withRange: (range) => {
       if (req.specifier !== '') return requirement.slice(0, specifierStart) + range + requirement.slice(specifierEnd)
-      // No specifier yet: put it after the name and extras.
-      return requirement.slice(0, specifierStart).trimEnd() + range + (specifierStart < requirement.length ? ' ' + requirement.slice(specifierStart).trimStart() : '')
+      // No specifier yet: insert it right after the name and extras, before any spaces.
+      let at = specifierStart
+      while (at > 0 && /[ \t]/.test(requirement[at - 1] as string)) at--
+      return requirement.slice(0, at) + range + requirement.slice(at)
     }
   })
+}
+
+/** A list of PEP 508 requirement strings (such as a package's Requires-Dist metadata). */
+export function readRequirementList (requirements: string[], file: string, section: string): ManifestEntries {
+  const out: ManifestEntries = { declared: [], skipped: [] }
+  for (const r of requirements) fromRequirement(r, file, section, 0, out)
+  return out
 }
 
 /** pip requirements files: comments, line continuations, options; -r/-c includes are listed as skipped. */

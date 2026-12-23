@@ -63,6 +63,8 @@ export interface RangeAudit {
   safeFloor: string | null
   /** For 'raise-floor': the range with its lower bound raised to safeFloor, verified; null if none was found. */
   rewritten: string | null
+  /** PyPI: the Requires-Python of the safe floor (or of nextSafeOutside), which a raised bound may impose. */
+  requiresPython: string | null
   /**
    * For 'no-safe-version': the smallest published, non-vulnerable, non-pre-release version above the newest
    * vulnerable admitted one (outside the range), or null if there is none.
@@ -87,6 +89,8 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     }
     return ids
   }
+  const requiresPythonOf = (version: string | undefined): string | null =>
+    version === undefined ? null : published.find((p) => p.version === version)?.requiresPython ?? null
   const vulnerable: VulnerableVersion[] = []
   for (const v of admitted) {
     const ids = advisoriesOf(v)
@@ -98,6 +102,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     vulnerable,
     safeFloor: null,
     rewritten: null,
+    requiresPython: null,
     nextSafeOutside: null,
     unevaluated: [...unevaluated].sort(),
     distinct: distinctAdvisories([...new Set(vulnerable.flatMap((v) => v.advisories))], records)
@@ -112,7 +117,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
       .map((p) => p.version)
       .sort(eco.compare)
       .find((v) => advisoriesOf(v).length === 0)
-    return { ...result, status: 'no-safe-version', nextSafeOutside: outside ?? null, unevaluated: [...unevaluated].sort() }
+    return { ...result, status: 'no-safe-version', nextSafeOutside: outside ?? null, requiresPython: requiresPythonOf(outside), unevaluated: [...unevaluated].sort() }
   }
   const floor = above[0] as string
   return {
@@ -120,6 +125,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     status: 'raise-floor',
     safeFloor: floor,
     rewritten: eco.raiseFloor(range, floor, published),
+    requiresPython: requiresPythonOf(floor),
     unevaluated: [...unevaluated].sort()
   }
 }

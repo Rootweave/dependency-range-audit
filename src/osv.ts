@@ -30,12 +30,34 @@ function safeCompare (compare: Compare, a: string, b: string): number | null {
   }
 }
 
+type Point = { kind: 'introduced' | 'fixed' | 'last_affected', at: string }
+const sortCache = new WeakMap<OsvRange, Map<Compare, Point[] | null>>()
+
+function sortedPoints (range: OsvRange, points: Point[], compare: Compare): Point[] | null {
+  let byCompare = sortCache.get(range)
+  if (byCompare === undefined) { byCompare = new Map(); sortCache.set(range, byCompare) }
+  const cached = byCompare.get(compare)
+  if (cached !== undefined) return cached
+  let failed = false
+  const sorted = [...points].sort((x, y) => {
+    if (x.at === y.at) return 0
+    if (x.kind === 'introduced' && x.at === '0') return -1
+    if (y.kind === 'introduced' && y.at === '0') return 1
+    const c = safeCompare(compare, x.at, y.at)
+    if (c === null) { failed = true; return 0 }
+    return c
+  })
+  const result = failed ? null : sorted
+  byCompare.set(compare, result)
+  return result
+}
+
 /** Whether one range of an OSV `affected` entry contains the version; null if its events cannot be ordered. */
 export function rangeContains (range: OsvRange, version: string, compare: Compare): boolean | null {
   if (range.type !== 'ECOSYSTEM' && range.type !== 'SEMVER') return false
   const events = Array.isArray(range.events) ? range.events : []
   const limits: string[] = []
-  const points: Array<{ kind: 'introduced' | 'fixed' | 'last_affected', at: string }> = []
+  const points: Point[] = []
   for (const e of events) {
     if (typeof e !== 'object' || e === null) return null
     if (typeof e.introduced === 'string') points.push({ kind: 'introduced', at: e.introduced })
@@ -45,17 +67,8 @@ export function rangeContains (range: OsvRange, version: string, compare: Compar
     else return null
   }
   // The schema's algorithm: walk the events in version order; "0" as introduced is below every version.
-  const sorted = [...points]
-  let failed = false
-  sorted.sort((x, y) => {
-    if (x.at === y.at) return 0
-    if (x.kind === 'introduced' && x.at === '0') return -1
-    if (y.kind === 'introduced' && y.at === '0') return 1
-    const c = safeCompare(compare, x.at, y.at)
-    if (c === null) { failed = true; return 0 }
-    return c
-  })
-  if (failed) return null
+  const sorted = sortedPoints(range, points, compare)
+  if (sorted === null) return null
   let affected = false
   for (const p of sorted) {
     if (p.kind === 'introduced') {

@@ -11,6 +11,8 @@ export interface PublishedVersion {
   yanked?: boolean
   /** npm: the version is deprecated (still installable). */
   deprecated?: boolean
+  /** PyPI: the Requires-Python of the release's files, if they declare one (the first one found). */
+  requiresPython?: string
 }
 
 export interface Ecosystem {
