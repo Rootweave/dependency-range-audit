@@ -139,3 +139,37 @@ test('Gemfile and gemspec', async () => {
   const spec = readGemfile('Gem::Specification.new do |spec|\n  spec.add_dependency "a", "~> 1.0"\n  spec.add_development_dependency("b", ">= 2")\nend\n', 'x.gemspec')
   assert.deepEqual(spec.declared.map((d) => [d.section, d.name, d.range]), [['add_dependency', 'a', '~> 1.0'], ['add_development_dependency', 'b', '>= 2']])
 })
+
+test('review 4: gemspec block variable `gem`, source blocks, options, comments, continuations, several statements', async () => {
+  const { readGemfile } = await import('../dist/index.js')
+  const spec = readGemfile('Gem::Specification.new do |gem|\n  gem.add_dependency "a", "~> 1.0"\n  gem.add_development_dependency "b"\nend\n', 'x.gemspec')
+  assert.deepEqual(spec.declared.map((d) => d.name), ['a', 'b'])
+  const g = readGemfile([
+    'git_source(:corp) { |r| "https://git.example.com/#{r}" }',
+    'source "https://gems.example.com" do',
+    '  gem "private-a"',
+    'end',
+    'group :dev do',
+    '  gem "rspec", "~> 3.0"',
+    'end',
+    'gem "c", gist: "123"',
+    'gem "d", :gitlab => "x/d"',
+    'gem "e", corp: "x/e"',
+    'gem "f", require: "git: no"',
+    'gem "g", ">= 1, < 2"',
+    'gem "h", ">= 1.0" "< 1.5"',
+    'gem("i", ">= 1",',
+    '    "< 2")',
+    '=begin',
+    'gem "j"',
+    '=end',
+    'x = <<~TXT',
+    '  gem "k"',
+    'TXT',
+    'gem "l"; gem "m"',
+    '__END__',
+    'gem "n"'
+  ].join('\n'), 'Gemfile')
+  assert.deepEqual(g.declared.map((d) => d.name), ['rspec', 'f'])
+  assert.deepEqual(g.skipped.map((s) => s.text.slice(0, 18)), ['gem "private-a"', 'gem "c", gist: "12', 'gem "d", :gitlab =', 'gem "e", corp: "x/', 'gem "g", ">= 1, < ', 'gem "h", ">= 1.0" ', 'gem("i", ">= 1",', 'gem "l"; gem "m"'])
+})

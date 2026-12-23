@@ -183,3 +183,10 @@ test('RubyGems: requirements gain or replace a ">=" requirement; pre-releases on
   assert.equal(floor('~> 1.2.0').rewritten, '~> 1.2.0, >= 1.2.5')
   assert.equal(floor('= 1.2.0').status, 'no-safe-version')
 })
+
+test('review 4: Bundler falls back to pre-releases when no release matches', async () => {
+  const { rubygems } = await import('../dist/index.js')
+  assert.deepEqual(auditRange(rubygems, 'g', '>= 2.1', pub('2.0.0', '3.0.0.beta'), []).admitted, ['3.0.0.beta'])
+  assert.deepEqual(auditRange(rubygems, 'g', '', pub('0.1.0.pre'), []).admitted, ['0.1.0.pre'])
+  assert.deepEqual(auditRange(rubygems, 'g', '>= 2.0', pub('2.0.0', '3.0.0.beta'), []).admitted, ['2.0.0'])
+})

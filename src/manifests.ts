@@ -3,6 +3,7 @@ import semver from 'semver'
 import { parse as parseToml } from 'smol-toml'
 import { parseRequirement } from './pypi/requirement.js'
 import { ecosystems } from './ecosystems.js'
+import { parseGemComparator } from './rubygems/requirement.js'
 
 export interface Declared {
   ecosystem: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems'
@@ -403,32 +404,84 @@ function rubyCode (line: string): string {
   return line
 }
 
-const GEM_CALL = /^(\s*)(gem|\w+\.add_dependency|\w+\.add_runtime_dependency|\w+\.add_development_dependency)\b(\s*\(?\s*)/
+// The \w+.add_* methods first: a gemspec whose block variable is `gem` writes `gem.add_dependency`.
+const GEM_CALL = /^(\s*)(\w+\.add_dependency|\w+\.add_runtime_dependency|\w+\.add_development_dependency|gem(?=[\s(]))(\s*\(?\s*)/
+const SOURCE_KEYS = ['path', 'git', 'github', 'gist', 'gitlab', 'bitbucket', 'source']
 
-/** Gemfile (gem "name", "~> 1.2", ...) and *.gemspec (spec.add_dependency "name", "~> 1.2"): literal arguments. */
+/** The code with string literals blanked out (for checks that must not look inside strings). */
+function withoutStrings (code: string): string {
+  let out = ''
+  let quote: string | null = null
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i] as string
+    if (quote !== null) {
+      if (c === '\\') { i++; out += '  '; continue }
+      if (c === quote) { quote = null; out += c } else out += ' '
+    } else {
+      if (c === '"' || c === "'") quote = c
+      out += c
+    }
+  }
+  return out
+}
+
+/**
+ * Gemfile (gem "name", "~> 1.2", ...) and *.gemspec (spec.add_dependency "name", "~> 1.2"): string literal arguments
+ * on one line. Gems from other sources (options, or source/git/path/github blocks), dynamic arguments and
+ * declarations that continue on another line are listed as skipped.
+ */
 export function readGemfile (content: string, file: string): ManifestEntries {
   const out: ManifestEntries = { declared: [], skipped: [] }
   const gemspec = file.endsWith('.gemspec')
-  content.split(/\r?\n/).forEach((raw, index) => {
+  const sourceKeys = [...SOURCE_KEYS]
+  // Blocks: a stack of the first word of each `... do` line (and if/unless/case/begin/def/class/module/while).
+  const blocks: string[] = []
+  let inComment = false
+  let heredoc: string | null = null
+  const lines = content.split(/\r?\n/)
+  for (let index = 0; index < lines.length; index++) {
+    const raw = lines[index] as string
     const line = index + 1
+    if (inComment) { if (/^=end\b/.test(raw)) inComment = false; continue }
+    if (heredoc !== null) { if (raw.trim() === heredoc) heredoc = null; continue }
+    if (/^=begin\b/.test(raw)) { inComment = true; continue }
+    if (/^__END__\s*$/.test(raw)) break
     const code = rubyCode(raw).trimEnd()
+    const bare = withoutStrings(code)
+    const here = /<<[~-]?(['"]?)([A-Za-z_]\w*)\1/.exec(bare)
+    if (here !== null) heredoc = here[2] as string
+    const custom = /^\s*git_source\s*\(?\s*:(\w+)/.exec(bare)
+    if (custom !== null) sourceKeys.push(custom[1] as string)
+    const trimmed = bare.trim()
+    if (/^end\b/.test(trimmed)) { blocks.pop(); continue }
+    const opens = /\bdo\s*(\|[^|]*\|)?\s*$/.test(trimmed) || /^(if|unless|case|begin|def|class|module|while|until)\b/.test(trimmed)
     const call = GEM_CALL.exec(code)
-    if (call === null) return
+    if (opens && call === null) { blocks.push(/^(\w+)/.exec(trimmed)?.[1] ?? ''); continue }
+    if (call === null) {
+      if (/(^|[;{]|\bdo\b)\s*gem\s*\(?\s*["']/.test(bare)) {
+        out.skipped.push({ file, section: 'gems', line, text: code.trim(), reason: 'several statements on one line' })
+      }
+      continue
+    }
     const method = call[2] as string
-    if (gemspec === (method === 'gem')) return
+    if (gemspec === (method === 'gem')) continue
     const section = method === 'gem' ? 'gems' : method.replace(/^\w+\./, '')
     const text = code.trim()
     const skip = (reason: string): void => { out.skipped.push({ file, section, line, text, reason }) }
+    if (blocks.some((b) => sourceKeys.includes(b))) { skip('not from rubygems.org (inside a source, git or path block)'); continue }
+    if (/;/.test(bare)) { skip('several statements on one line'); continue }
     let i = (call[0] as string).length
     const name = rubyString(code, i)
-    if (name === null) { skip('the gem name is not a plain string literal'); return }
+    if (name === null) { skip('the gem name is not a plain string literal'); continue }
     i = name.end
     const argsStart = i
     let argsEnd = i
     const requirements: string[] = []
+    let dynamic = false
     for (;;) {
       let j = i
       while (code[j] === ' ' || code[j] === '\t') j++
+      if (code[j] === '"' || code[j] === "'") { dynamic = true; break } // adjacent literals
       if (code[j] !== ',') break
       j++
       while (code[j] === ' ' || code[j] === '\t') j++
@@ -440,10 +493,11 @@ export function readGemfile (content: string, file: string): ManifestEntries {
           while (code[k] === ' ' || code[k] === ',') k++
           if (code[k] === ']') break
           const s = rubyString(code, k)
-          if (s === null) { skip('a requirement is not a plain string literal'); return }
+          if (s === null) { dynamic = true; break }
           list.push(s.value)
           k = s.end
         }
+        if (dynamic) break
         requirements.push(...list)
         i = argsEnd = k + 1
         continue
@@ -454,16 +508,18 @@ export function readGemfile (content: string, file: string): ManifestEntries {
       i = argsEnd = s.end
     }
     const rest = code.slice(argsEnd)
+    const bareRest = withoutStrings(rest)
     // After the requirements only options (key: value, :key => value) may follow.
-    const next = /^\s*,\s*(\S)/.exec(rest)
-    if (next !== null && !/^\s*,\s*(\w+:(?!:)|:\w+\s*=>)/.test(rest)) { skip('a requirement is not a plain string literal'); return }
-    if (/\b(path|git|github|gitlab|bitbucket|source)\s*:|:(path|git|github|source)\s*=>/.test(rest)) {
-      skip('not from rubygems.org (path, git or source option)')
-      return
-    }
-    if (rest.trim().endsWith(',')) { skip('continues on the next line'); return }
+    if (dynamic || (/^\s*,\s*\S/.test(rest) && !/^\s*,\s*(\w+:(?!:)|:\w+\s*=>)/.test(rest))) { skip('a requirement is not a plain string literal'); continue }
+    const keys = sourceKeys.join('|')
+    if (new RegExp(`(^|[\\s,(])(${keys}):(?!:)|:(${keys})\\s*=>`).test(bareRest)) { skip('not from rubygems.org (path, git or source option)'); continue }
+    const opened = (bare.match(/\(/g) ?? []).length - (bare.match(/\)/g) ?? []).length
+    if (bareRest.trim().endsWith(',') || code.endsWith('\\') || opened > 0) { skip('continues on the next line'); continue }
+    // Bundler rejects requirement strings that are not one comparator each (">= 1, < 2", "").
+    let valid = true
+    try { for (const r of requirements) parseGemComparator(r) } catch { valid = false }
+    if (!valid) { skip('not a valid RubyGems requirement'); continue }
     const range = requirements.join(', ')
-    if (!ecosystems.RubyGems.isValidRange(range)) { skip('not a valid RubyGems requirement'); return }
     const prefix = code.slice(code.length - code.trimStart().length, argsStart)
     const q = code[(call[0] as string).length] as string
     out.declared.push({
@@ -476,7 +532,7 @@ export function readGemfile (content: string, file: string): ManifestEntries {
       text,
       withRange: (r) => prefix + r.split(', ').filter((x) => x !== '').map((x) => `, ${q}${x}${q}`).join('') + rest
     })
-  })
+  }
   return out
 }
 

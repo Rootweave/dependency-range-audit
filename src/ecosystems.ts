@@ -438,12 +438,16 @@ function gemAdmits (req: GemComparator[], version: string): boolean {
 function gemAdmitted (range: string, published: PublishedVersion[]): string[] {
   const req = parseGemRequirement(splitGemRange(range))
   const unique = [...new Set(published.map((p) => p.version))].filter(isValidGemVersion)
-  return sortAscending(rubygems, unique.filter((v) => gemAdmits(req, v)))
+  const admitted = unique.filter((v) => gemAdmits(req, v))
+  // Bundler (and RubyGems) fall back to pre-releases when no release satisfies the requirement.
+  const result = admitted.length > 0 ? admitted : unique.filter((v) => gemSatisfiedBy(req, v))
+  return sortAscending(rubygems, result)
 }
 
 function gemProbe (reqs: GemComparator[][], floor: string, published: PublishedVersion[]): string[] {
   const out = new Set<string>(published.map((p) => p.version).filter(isValidGemVersion))
   const bases = [floor, ...reqs.flat().map((c) => c.version)]
+  for (const b of bases) out.add(b)
   for (const base of bases) {
     const nums = gemSegments(base).filter((x): x is bigint => typeof x === 'bigint')
     out.add(nums.join('.'))
@@ -465,6 +469,8 @@ function gemProbe (reqs: GemComparator[][], floor: string, published: PublishedV
 function gemRaiseFloor (range: string, floor: string, published: PublishedVersion[]): string | null {
   if (!isValidGemVersion(floor) || isGemPrerelease(floor)) return null
   const parts = splitGemRange(range)
+  // The probe set grows with the length of the versions; long crafted versions get no rewrite.
+  if (parts.some((p) => p.length > 100) || floor.length > 100) return null
   let original: GemComparator[]
   try { original = parseGemRequirement(parts) } catch { return null }
   const candidates: string[][] = []
@@ -478,7 +484,10 @@ function gemRaiseFloor (range: string, floor: string, published: PublishedVersio
     try { req = parseGemRequirement(c) } catch { continue }
     if (gemRequirementPrerelease(req) !== gemRequirementPrerelease(original)) continue
     const ok = gemProbe([original, req], floor, published).every((v) => gemAdmits(req, v) === (gemAdmits(original, v) && compareGemVersions(v, floor) >= 0))
-    if (ok) return c.join(', ')
+    if (!ok) continue
+    const candidate = c.join(', ')
+    const expected = gemAdmitted(range, published).filter((v) => compareGemVersions(v, floor) >= 0)
+    if (sameList(gemAdmitted(candidate, published), expected)) return candidate
   }
   return null
 }
