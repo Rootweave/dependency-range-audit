@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `--ignore ID` (advisory ids or aliases) and `--skip-dev`.
 - Poetry: `[tool.poetry]` dependencies, dev-dependencies and groups in
   `pyproject.toml`, with Poetry's constraint syntax (checked against
   poetry-core) and Poetry's selection rules (allow-prereleases, yanked);

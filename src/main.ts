@@ -7,7 +7,7 @@ import { readManifest, type Declared, type Skipped } from './manifests.js'
 import { auditDeclared, type Report } from './run.js'
 import { onlineSources, type Sources } from './sources.js'
 
-const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [MANIFEST | DIRECTORY ...]
+const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [--skip-dev] [--ignore ID] [MANIFEST | DIRECTORY ...]
 
 Audits the version ranges declared in package.json, pyproject.toml, pip
 requirements files, Cargo.toml, composer.json, Gemfile, *.gemspec and MSBuild
@@ -18,7 +18,10 @@ Exit status: 0 if no range admits a known-vulnerable version, 1 if one does,
 2 on errors. --fix writes the suggested ranges into the manifests: only
 verified rewrites, and only edits after which the re-read manifest differs in
 that one declaration and nothing else. --sarif prints SARIF 2.1.0 (for code
-scanning) instead of the report.`
+scanning) instead of the report. --skip-dev leaves out development sections
+(devDependencies, dev groups, require-dev, dev-packages, ...). --ignore ID
+(repeatable, or comma-separated) leaves out an advisory, given by its id or
+an alias such as its CVE id.`
 
 function summarize (versions: string[]): string {
   if (versions.length <= 6) return versions.join(', ')
@@ -101,12 +104,21 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   const console = { log: options.out ?? ((line: string) => process.stdout.write(line + '\n')), error: options.err ?? ((line: string) => process.stderr.write(line + '\n')) }
   const at = (file: string): string => resolve(cwd, file)
   let json = false
+  let skipDev = false
+  const ignore: string[] = []
   let sarif = false
   let fix = false
   const files: string[] = []
-  for (const arg of argv) {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] as string
     if (arg === '--json') json = true
     else if (arg === '--sarif') sarif = true
+    else if (arg === '--skip-dev') skipDev = true
+    else if (arg === '--ignore' || arg.startsWith('--ignore=')) {
+      const value = arg === '--ignore' ? argv[++i] : arg.slice('--ignore='.length)
+      if (value === undefined || value === '') { console.error(`--ignore needs an advisory id\n${USAGE}`); return 2 }
+      ignore.push(...value.split(','))
+    }
     else if (arg === '--fix') fix = true
     else if (arg === '-h' || arg === '--help') { console.log(USAGE); return 0 } else if (arg.startsWith('-')) { console.error(`unknown option ${arg}\n${USAGE}`); return 2 } else files.push(arg)
   }
@@ -150,7 +162,10 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
       unreadable++
     }
   }
-  const report = await auditDeclared(declared, skipped, options.sources ?? onlineSources())
+  // Development sections: what only the project's own developers install.
+  const isDev = (section: string): boolean => /(^|[.\s_-])(dev|devDependencies|require-dev|dev-packages|dev-dependencies|dev_dependencies|add_development_dependency|test|tests|docs|lint)([.\s_-]|$)/i.test(section) || /^(devDependencies|require-dev|dev-packages|dev-dependencies|dev_dependencies|add_development_dependency)$/.test(section)
+  const audited = skipDev ? declared.filter((d) => !isDev(d.section)) : declared
+  const report = await auditDeclared(audited, skipped, options.sources ?? onlineSources(), { ignore })
   if (sarif) console.log(JSON.stringify(toSarif(report), null, 2))
   else if (json) console.log(JSON.stringify(report, null, 2))
   else printText(report, console.log)

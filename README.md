@@ -147,7 +147,14 @@ npx @rootweave/dependency-range-audit path/to/pyproject.toml requirements-dev.tx
 npx @rootweave/dependency-range-audit --json Cargo.toml > report.json
 npx @rootweave/dependency-range-audit --fix package.json
 npx @rootweave/dependency-range-audit .                                # the whole repository
+npx @rootweave/dependency-range-audit --skip-dev --ignore CVE-2024-3651 .
 ```
+
+`--skip-dev` leaves out development sections (devDependencies, dev and test
+groups, require-dev, dev-packages, development dependencies of gemspecs,
+Cargo dev-dependencies), which the users of a library do not install.
+`--ignore` leaves out an advisory you have assessed, by its id or any of its
+aliases (repeatable, or comma-separated).
 
 Manifests: `package.json` (dependencies, devDependencies,
 optionalDependencies, peerDependencies; `npm:` aliases), `pyproject.toml`

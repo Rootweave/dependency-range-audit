@@ -71,3 +71,22 @@ test('review 6: a broken manifest does not stop the others; files given twice ar
   assert.match(r.err, /pyproject\.toml/)
   assert.match(r.out, /1 ranges audited/)
 })
+
+test('--ignore (ids and aliases) and --skip-dev', async () => {
+  const withAlias = { ...sources, advisories: async (ecosystem, name) => (await sources.advisories(ecosystem, name)).map((r) => ({ ...r, aliases: ['CVE-2026-1'] })) }
+  const cwd = mkdtempSync(join(tmpdir(), 'dra-ign-'))
+  writeFileSync(join(cwd, 'package.json'), '{"dependencies": {"p": "^1.0.0 || ^2.0.0"}, "devDependencies": {"d": "^1.0.0 || ^2.0.0"}}')
+  const go = async (argv) => {
+    const out = []
+    const code = await runCli(argv, { sources: withAlias, cwd, out: (l) => out.push(l), err: () => {} })
+    return { code, out: out.join('\n') }
+  }
+  assert.equal((await go(['package.json'])).code, 1)
+  assert.equal((await go(['--ignore', 'cve-2026-1', 'package.json'])).code, 0)
+  assert.equal((await go(['--ignore=GHSA-p,GHSA-d', 'package.json'])).code, 0)
+  assert.equal((await go(['--ignore=GHSA-p', 'package.json'])).code, 1)
+  const dev = await go(['--skip-dev', '--ignore=GHSA-p', 'package.json'])
+  assert.equal(dev.code, 0)
+  assert.match(dev.out, /1 ranges audited/)
+  assert.equal((await go(['--ignore'])).code, 2)
+})

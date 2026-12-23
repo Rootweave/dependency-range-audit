@@ -34,12 +34,23 @@ async function mapLimit<T, R> (items: T[], limit: number, fn: (item: T) => Promi
 
 const plain = ({ withRange: _, ...rest }: Declared): Omit<Declared, 'withRange'> => rest
 
-export async function auditDeclared (declared: Declared[], skipped: Skipped[], sources: Sources, concurrency = 8): Promise<Report> {
+export interface AuditOptions {
+  concurrency?: number
+  /** Advisory ids (or aliases such as CVE ids) to leave out. */
+  ignore?: string[]
+}
+
+export async function auditDeclared (declared: Declared[], skipped: Skipped[], sources: Sources, options: AuditOptions | number = {}): Promise<Report> {
+  const { concurrency = 8, ignore = [] } = typeof options === 'number' ? { concurrency: options } : options
+  const ignored = new Set(ignore.map((id) => id.toUpperCase()))
   const report: Report = { findings: [], skipped, errors: [] }
   const outcomes = await mapLimit(declared, concurrency, async (d) => {
     const eco = d.flavor === 'poetry' ? poetry : ecosystems[d.ecosystem]
     try {
-      const [published, records] = await Promise.all([sources.versions(d.ecosystem, d.name), sources.advisories(d.ecosystem, d.name)])
+      const [published, allRecords] = await Promise.all([sources.versions(d.ecosystem, d.name), sources.advisories(d.ecosystem, d.name)])
+      const records = ignored.size === 0
+        ? allRecords
+        : allRecords.filter((r) => ![r.id, ...(Array.isArray(r.aliases) ? r.aliases : [])].some((id) => typeof id === 'string' && ignored.has(id.toUpperCase())))
       const audit = auditRange(eco, d.name, d.range, published, records, d.context)
       const suggestion = audit.rewritten === null ? null : d.withRange(audit.rewritten)
       const seriesSuggestions = audit.seriesFloors.map((s) => (s.rewritten === null ? null : d.withRange(s.rewritten)))
