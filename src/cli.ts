@@ -12,8 +12,8 @@ Audits the version ranges declared in package.json, pyproject.toml, pip
 requirements files and Cargo.toml against OSV advisories. Without MANIFEST, uses the ones in
 the current directory. Exit status: 0 if no range admits a known-vulnerable
 version, 1 if one does, 2 on errors. --fix writes the suggested ranges into
-the manifests (only verified rewrites, only where a declaration is found
-exactly once).`
+the manifests: only verified rewrites, and only edits after which the
+re-read manifest differs in that one declaration and nothing else.`
 
 function summarize (versions: string[]): string {
   if (versions.length <= 6) return versions.join(', ')
@@ -25,6 +25,7 @@ function printText (report: Report): void {
     const { declared: d, audit: a } = f
     if (a.status === 'ok') continue
     console.log(`${d.file}:${d.line} [${d.section}] ${d.text}`)
+    if (d.note !== undefined) console.log(`  note: ${d.note}`)
     if (a.status === 'no-versions') {
       console.log('  admits no published version')
       continue
@@ -38,7 +39,7 @@ function printText (report: Report): void {
       a.seriesFloors.forEach((sf, i) => {
         const rest = sf.stillVulnerable
         const py = sf.requiresPython !== null ? `, Requires-Python ${sf.requiresPython}` : ''
-        console.log(`  or, for the ${sf.series} series: ${f.seriesSuggestions[i] ?? sf.floor} (${py.slice(2)}${py === '' ? '' : '; '}still admits ${rest.length} known-vulnerable newer ${rest.length === 1 ? 'version' : 'versions'}: ${summarize(rest)})`)
+        console.log(`  or, for the ${sf.series} series: ${f.seriesSuggestions[i] ?? `lower bound ${sf.floor} (no rewrite verified)`} (${py.slice(2)}${py === '' ? '' : '; '}still admits ${rest.length} known-vulnerable newer ${rest.length === 1 ? 'version' : 'versions'}: ${summarize(rest)})`)
       })
     } else {
       console.log(`  the newest admitted version is vulnerable; ${a.nextSafeOutside !== null ? `the next safe version, ${a.nextSafeOutside}${a.requiresPython !== null ? ` (Requires-Python ${a.requiresPython})` : ''}, is outside the range` : 'no safe newer version is published'}`)

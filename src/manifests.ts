@@ -19,6 +19,8 @@ export interface Declared {
   /** Rebuilds the declaration text with another range. */
   withRange: (range: string) => string
   marker?: string | null
+  /** Something the reader should know about this declaration. */
+  note?: string
 }
 
 export interface Skipped {
@@ -134,9 +136,9 @@ export function readRequirementsTxt (content: string, file: string): ManifestEnt
       continue
     }
     // Per-requirement options (--hash=...) follow the requirement.
-    const tokens = text.split(/\s+/)
-    const firstOption = tokens.findIndex((t) => t.startsWith('-') && /^--?[a-z]/.test(t))
-    const requirement = firstOption < 0 ? text : tokens.slice(0, firstOption).join(' ')
+    // The requirement as written, up to the first option (so that --fix finds it in the file).
+    const option = text.search(/\s--?[a-z]/)
+    const requirement = option < 0 ? text : text.slice(0, option).trimEnd()
     if (/^[./]|:\/\/|\.(whl|zip|tar\.gz|tar\.bz2|tgz)$/i.test(requirement.split(/[\s;]/)[0] as string)) {
       out.skipped.push({ file, section: 'requirements', line: first, text, reason: 'a path or URL has no version range' })
       continue
@@ -238,9 +240,10 @@ export function readCargoToml (content: string, file: string): ManifestEntries {
   const out: ManifestEntries = { declared: [], skipped: [] }
   const data = parseToml(content) as Record<string, unknown>
   const table = (x: unknown): Record<string, unknown> | null => (typeof x === 'object' && x !== null && !Array.isArray(x) && !(x instanceof Date) ? x as Record<string, unknown> : null)
-  const lineOf = lineIndex(content)
+  // Cargo still reads the underscore spellings before edition 2024.
+  const KINDS = ['dependencies', 'dev-dependencies', 'build-dependencies', 'dev_dependencies', 'build_dependencies']
   const sections: Array<[string, Record<string, unknown>]> = []
-  for (const kind of ['dependencies', 'dev-dependencies', 'build-dependencies']) {
+  for (const kind of KINDS) {
     const t = table(data[kind])
     if (t !== null) sections.push([kind, t])
   }
@@ -249,7 +252,7 @@ export function readCargoToml (content: string, file: string): ManifestEntries {
     for (const [cfg, value] of Object.entries(targets)) {
       const t = table(value)
       if (t === null) continue
-      for (const kind of ['dependencies', 'dev-dependencies', 'build-dependencies']) {
+      for (const kind of KINDS) {
         const deps = table(t[kind])
         if (deps !== null) sections.push([`target.${cfg}.${kind}`, deps])
       }
@@ -258,15 +261,17 @@ export function readCargoToml (content: string, file: string): ManifestEntries {
   const workspace = table(data.workspace)
   const wsDeps = workspace === null ? null : table(workspace.dependencies)
   if (wsDeps !== null) sections.push(['workspace.dependencies', wsDeps])
+  const findLine = cargoLineFinder(content)
   for (const [section, deps] of sections) {
     for (const [key, value] of Object.entries(deps)) {
-      const keyAt = content.search(new RegExp(`^\\s*["']?${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']?\\s*=`, 'm'))
-      const line = lineOf(keyAt)
+      const line = findLine(section, key)
       const t = table(value)
       const shown = typeof value === 'string' ? `${key} = ${JSON.stringify(value)}` : `${key} = { ... }`
       const skip = (reason: string): void => { out.skipped.push({ file, section, line, text: shown, reason }) }
       let range: string
       let name = key
+      let note: string | undefined
+      let format = (r: string): string => `${key} = ${JSON.stringify(r)}`
       if (typeof value === 'string') {
         range = value
       } else if (t !== null) {
@@ -275,6 +280,12 @@ export function readCargoToml (content: string, file: string): ManifestEntries {
         if (typeof t.version !== 'string') { skip(typeof t.git === 'string' || typeof t.path === 'string' ? 'a git or path dependency without a version' : 'no version'); continue }
         range = t.version
         if (typeof t.package === 'string') name = t.package
+        if (typeof t.git === 'string' || typeof t.path === 'string') {
+          note = 'a path or git dependency: local builds use that source; the version is what the published crate depends on'
+        }
+        const rename = typeof t.package === 'string' ? `package = ${JSON.stringify(t.package)}, ` : ''
+        const more = Object.keys(t).some((k) => k !== 'version' && k !== 'package') ? ', ...' : ''
+        format = (r) => `${key} = { ${rename}version = ${JSON.stringify(r)}${more} }`
       } else {
         skip('not a string or table')
         continue
@@ -286,12 +297,41 @@ export function readCargoToml (content: string, file: string): ManifestEntries {
         file,
         section,
         line,
-        text: `${key} = ${JSON.stringify(range)}`,
-        withRange: (r) => `${key} = ${JSON.stringify(r)}`
+        text: format(range),
+        withRange: format,
+        ...(note !== undefined ? { note } : {})
       })
     }
   }
   return out
+}
+
+/** Line numbers of Cargo dependencies: `key = ...` under the section's header, or a `[section.key]` header. */
+function cargoLineFinder (content: string): (section: string, key: string) => number {
+  const clean = (s: string): string => s.replace(/["' ]/g, '')
+  const lines = content.split('\n')
+  const headers: Array<{ name: string, line: number }> = []
+  lines.forEach((l, i) => {
+    const m = /^\s*\[([^\[\]]+)\]\s*(#.*)?$/.exec(l)
+    if (m !== null) headers.push({ name: clean(m[1] as string), line: i })
+  })
+  // One pass: the first line of every key under every header.
+  const at = new Map<string, number>()
+  headers.forEach((header, h) => {
+    if (!at.has(header.name)) at.set(header.name, header.line + 1)
+    const end = (headers[h + 1]?.line) ?? lines.length
+    for (let i = header.line + 1; i < end; i++) {
+      const l = (lines[i] as string).trimStart()
+      if (l === '' || l.startsWith('#')) continue
+      const id = `${header.name}\0${clean(l.split(/[=.]/, 1)[0] as string)}`
+      if (!at.has(id)) at.set(id, i + 1)
+    }
+  })
+  return (section, key) => {
+    const s = clean(section)
+    const k = clean(key)
+    return at.get(`${s}.${k}`) ?? at.get(`${s}\0${k}`) ?? 0
+  }
 }
 
 export function readManifest (content: string, file: string): ManifestEntries {

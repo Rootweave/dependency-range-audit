@@ -91,3 +91,22 @@ anyhow = "1.0.70"
   ])
   assert.deepEqual(skipped.map((s) => s.reason), ['a git or path dependency without a version', 'inherited from the workspace (audit the workspace manifest)', 'not from crates.io'])
 })
+
+test('review 2: Cargo display forms, legacy section names, path notes and line numbers', () => {
+  const content = '[package]\nname = "x"\nversion = "1.0.0"\n[features]\nserde1 = []\n[dependencies]\nserde1 = { package = "serde", version = ">=1", features = ["derive"] }\ninternal = { path = "../i", version = "0.1" }\n[dependencies.tokio]\nversion = "1"\n[dev_dependencies]\ncc = ">=1"\n'
+  const { declared } = readCargoToml(content, 'Cargo.toml')
+  assert.deepEqual(declared.map((d) => [d.section, d.text, d.line]), [
+    ['dependencies', 'serde1 = { package = "serde", version = ">=1", ... }', 7],
+    ['dependencies', 'internal = { version = "0.1", ... }', 8],
+    ['dependencies', 'tokio = { version = "1" }', 9],
+    ['dev_dependencies', 'cc = ">=1"', 12]
+  ])
+  assert.equal(declared[0].name, 'serde')
+  assert.equal(declared[0].withRange('>=2'), 'serde1 = { package = "serde", version = ">=2", ... }')
+  assert.match(declared[1].note, /path or git/)
+})
+
+test('review 2, L11: the requirement keeps its spacing before options', () => {
+  const { declared } = readRequirementsTxt('pkg  >=1.0 --hash=sha256:abc\n', 'requirements.txt')
+  assert.equal(declared[0].text, 'pkg  >=1.0')
+})

@@ -116,7 +116,9 @@ optionalDependencies, peerDependencies; `npm:` aliases), `pyproject.toml`
 `Cargo.toml` (dependencies, dev- and build-dependencies, `[target.*]`
 sections, `[workspace.dependencies]`, renamed packages). Declarations
 without a registry range (paths, URLs, git, tags, workspace inheritance) are
-counted as skipped, with the reason in `--json`.
+counted as skipped, with the reason in `--json`; a Cargo path or git
+dependency that also has a `version` is audited by that version (what the
+published crate depends on), with a note.
 
 Exit status: 0 if no declared range admits a known-vulnerable version, 1 if
 one does, 2 for an unreadable manifest or a registry or OSV error.
@@ -163,7 +165,9 @@ requirements.txt:3 [requirements] requests>=2.20
   or above the floor (checked on all published versions; for npm also with
   node-semver's `subset` in both directions; for Cargo also on generated
   versions around every bound, pre-releases included). `--fix` writes it into the
-  manifest only where the declaration occurs exactly once.
+  manifest only if the manifest, read again, differs in that one
+  declaration and in nothing else (comments and other tables that contain
+  the same text are not touched).
 - Advisories whose ranges cannot be evaluated (a bound that is not a valid
   version, such as PyTorch's `2.6.0-cu124`) are reported, not ignored.
 - Markers (`; python_version < "3.8"`) are kept but not evaluated: every

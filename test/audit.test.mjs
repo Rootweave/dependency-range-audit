@@ -136,3 +136,22 @@ test('crates.io: Cargo requirements keep their form', () => {
   // 0.x caret ranges stay within their minor version: ^0.9 cannot become ^1.2.5.
   assert.equal(floor('0.9').status, 'no-safe-version')
 })
+
+test('review 2: Cargo bounds at u64::MAX, build metadata, npm pre-release floors and collapsed ranges', () => {
+  const none = []
+  assert.doesNotThrow(() => cargo.raiseFloor('>=1, <=18446744073709551615', '1.5.0', pub('1.0.0', '1.5.0')))
+  assert.equal(cargo.raiseFloor('~0.16', '0.16.2+1.7.2', pub('0.16.1+1.7.1', '0.16.2+1.7.2')), '~0.16.2')
+  assert.equal(npm.raiseFloor('>=0.9.0 || 1.0.0-rc.1', '1.0.0-rc.1', pub('0.9.0', '0.9.1', '1.0.0-rc.1', '1.0.0')), null)
+  const r = npm.raiseFloor('2.0.0-beta.1 || *', '1.2.0', pub('1.0.0', '1.2.0', '1.3.0'))
+  assert.ok(r === null || !npm.admitted(r, pub('2.0.0-beta.1')).includes('2.0.0-beta.1'))
+  assert.deepEqual(none, [])
+})
+
+test('review 2: PyPI series pad the release; dominated series floors are dropped', () => {
+  const records = [record('A', 'PyPI', 'p', [{ introduced: '1.0' }, { fixed: '1.1' }]), record('B', 'PyPI', 'p', [{ introduced: '2.0.1' }, { fixed: '3.0' }])]
+  const a = auditRange(pypi, 'p', '>=1', pub('1.0', '1.1', '2', '2.0.1', '2.1', '3.0'), records)
+  assert.deepEqual(a.seriesFloors.map((s) => [s.series, s.floor]), [['1.1', '1.1']])
+  const b = auditRange(pypi, 'p', '>=1.0', pub('1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0'),
+    [record('A', 'PyPI', 'p', [{ introduced: '1.0.0' }, { fixed: '1.1.0' }]), record('B', 'PyPI', 'p', [{ introduced: '1.3.0' }, { fixed: '1.4.0' }])])
+  assert.deepEqual(b.seriesFloors.map((s) => s.floor), ['1.1.0'])
+})

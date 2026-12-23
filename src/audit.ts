@@ -142,7 +142,9 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
   const bySeries = new Map<string, string[]>()
   for (const v of admitted) {
     const key = eco.series(v)
-    bySeries.set(key, [...(bySeries.get(key) ?? []), v])
+    const list = bySeries.get(key)
+    if (list === undefined) bySeries.set(key, [v])
+    else list.push(v)
   }
   for (const [series, versions] of bySeries) {
     const lastBad = versions.map((v) => isVulnerable.has(v)).lastIndexOf(true)
@@ -150,12 +152,16 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     if (candidate === undefined || eco.compare(candidate, floor) >= 0) continue
     // Only series whose own vulnerable versions it excludes, and that are not entirely safe below the floor.
     if (lastBad < 0 && !admitted.some((v) => isVulnerable.has(v) && eco.compare(v, candidate) < 0)) continue
+    const stillVulnerable = vulnerable.map((v) => v.version).filter((v) => eco.compare(v, candidate) > 0)
+    // A higher floor that leaves the same vulnerable versions as the previous one adds nothing.
+    const previous = seriesFloors[seriesFloors.length - 1]
+    if (previous !== undefined && previous.stillVulnerable.join('\0') === stillVulnerable.join('\0')) continue
     seriesFloors.push({
       series,
       floor: candidate,
       rewritten: eco.raiseFloor(range, candidate, published),
       requiresPython: requiresPythonOf(candidate),
-      stillVulnerable: vulnerable.map((v) => v.version).filter((v) => eco.compare(v, candidate) > 0)
+      stillVulnerable
     })
   }
   return {

@@ -127,7 +127,7 @@ export const pypi: Ecosystem = {
   series: (v) => {
     const p = parseVersion(v)
     if (p === null) return v
-    return (p.epoch !== '0' ? `${p.epoch}!` : '') + p.release.slice(0, 2).join('.')
+    return (p.epoch !== '0' ? `${p.epoch}!` : '') + [...p.release, '0'].slice(0, 2).join('.')
   },
   admitted: pypiAdmitted,
   raiseFloor: pypiRaiseFloor
@@ -170,7 +170,10 @@ function alternativeCandidates (alt: string, floor: string): string[] {
 }
 
 function npmRaiseFloor (range: string, floor: string, published: PublishedVersion[]): string | null {
-  if (semver.valid(floor) === null) return null
+  // A pre-release floor would allow other pre-releases of its version in every alternative it is added to.
+  if (semver.valid(floor) === null || semver.prerelease(floor) !== null) return null
+  let whole: semver.Range
+  try { whole = new semver.Range(range) } catch { return null }
   const expected = npmAdmitted(range, published).filter((v) => semver.gte(v, floor))
   const bound = `>=${floor}`
   const kept: string[] = []
@@ -196,6 +199,13 @@ function npmRaiseFloor (range: string, floor: string, published: PublishedVersio
   if (kept.length === 0) return null
   const candidate = kept.join(' || ')
   try {
+    // The whole range as node-semver reads it must equal the candidate: an alternative that admits everything
+    // makes the whole range '*', which drops the other alternatives' pre-release allowances.
+    // node-semver's subset is conservative with pre-releases, so this runs only where the collapse happened.
+    if (whole.set.length < range.split('||').length) {
+      const target = whole.set.map((set) => `${set.map((c) => c.value).join(' ') || '*'} ${bound}`).join(' || ')
+      if (!semver.subset(candidate, target) || !semver.subset(target, candidate)) return null
+    }
     if (!sameList(npmAdmitted(candidate, published), expected)) return null
   } catch {
     return null
@@ -231,6 +241,8 @@ function cargoAdmitted (range: string, published: PublishedVersion[]): string[] 
 }
 
 /** Versions around every number in the requirements and the floor, with pre-releases: where two ranges can differ. */
+const MAX_U64 = (1n << 64n) - 1n
+
 function cargoProbe (reqs: CargoComparator[][], floor: string, published: PublishedVersion[]): string[] {
   const out = new Set<string>(published.map((p) => p.version).filter(isValidCargo))
   const f = parseCargoVersion(floor)
@@ -241,12 +253,12 @@ function cargoProbe (reqs: CargoComparator[][], floor: string, published: Publis
       for (const dm of [-1n, 0n, 1n]) {
         for (const dp of [-1n, 0n, 1n]) {
           const v = [M + dM, dM === 0n ? m + dm : 0n, dM === 0n && dm === 0n ? p + dp : 0n]
-          if (v.some((x) => x < 0n)) continue
+          if (v.some((x) => x < 0n || x >= MAX_U64)) continue
           const base = v.join('.')
           out.add(base)
           out.add(`${base}-alpha`)
           out.add(`${base}-0`)
-          out.add(`${M + dM}.${m + dm < 0n ? 0n : m + dm}.999`)
+          if (m + dm < MAX_U64) out.add(`${M + dM}.${m + dm < 0n ? 0n : m + dm}.999`)
         }
       }
     }
@@ -255,7 +267,9 @@ function cargoProbe (reqs: CargoComparator[][], floor: string, published: Publis
   return [...out]
 }
 
-function cargoRaiseFloor (range: string, floor: string, published: PublishedVersion[]): string | null {
+function cargoRaiseFloor (range: string, versionFloor: string, published: PublishedVersion[]): string | null {
+  // Cargo ignores build metadata in requirements; the floor is written without it.
+  const floor = versionFloor.replace(/\+.*$/, '')
   let original: CargoComparator[]
   try { original = parseCargoReq(range) } catch { return null }
   const f = parseCargoVersion(floor)
