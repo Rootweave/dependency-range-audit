@@ -19,8 +19,8 @@ and reports nothing for requirements with `<`, `,`, `!=` or `*`, or without a
 specifier (measured below). So maintainers raise lower bounds by hand,
 advisory by advisory.
 
-For every dependency a manifest declares with a range, this tool is meant to
-report, from the registry's published versions and the
+For every dependency a manifest declares with a range, this tool reports,
+from the registry's published versions and the
 [OSV](https://osv.dev) advisories:
 
 1. which published versions the range admits that are known to be
@@ -57,13 +57,15 @@ RubyGems.
   of 45,005 and 6,441 of 6,441 (version, advisory) pairs
   (`scripts/compare-osv-api`, 2026-12-23).
 - A first run on real declarations (`scripts/corpus`, 2026-12-23): the
-  `Requires-Dist` of the 300 most downloaded PyPI projects (2,436 ranges) and
-  the dependencies of 300 widely installed npm packages (1,252 ranges):
+  `Requires-Dist` of the 300 most downloaded PyPI projects (2,436 ranges),
+  the dependencies of 300 widely installed npm packages (1,252 ranges) and
+  of the 200 most downloaded crates (1,295 ranges):
 
   | | Ranges | Admit known-vulnerable versions | Fixed by a higher lower bound | No safe version in range |
   |---|---:|---:|---:|---:|
   | PyPI | 2,436 | 666 | 624 | 42 |
   | npm | 1,252 | 124 | 110 | 14 |
+  | crates.io | 1,295 | 166 | 137 | 29 |
 
   Every suggested rewrite was verified to admit exactly the intended
   versions; the run raised no errors. These numbers count advisories that
@@ -97,6 +99,31 @@ RubyGems.
 
   The last two rows count advisories published before the merge, with
   today's affected ranges, which may have been corrected since.
+
+## Use
+
+```
+npx @rootweave/dependency-range-audit                 # manifests in the current directory
+npx @rootweave/dependency-range-audit path/to/pyproject.toml requirements-dev.txt
+npx @rootweave/dependency-range-audit --json Cargo.toml > report.json
+npx @rootweave/dependency-range-audit --fix package.json
+```
+
+Manifests: `package.json` (dependencies, devDependencies,
+optionalDependencies, peerDependencies; `npm:` aliases), `pyproject.toml`
+(`[project]` dependencies and optional-dependencies, `[dependency-groups]`,
+`[build-system]` requires), pip requirements files (`*.txt`, `*.in`) and
+`Cargo.toml` (dependencies, dev- and build-dependencies, `[target.*]`
+sections, `[workspace.dependencies]`, renamed packages). Declarations
+without a registry range (paths, URLs, git, tags, workspace inheritance) are
+counted as skipped, with the reason in `--json`.
+
+Exit status: 0 if no declared range admits a known-vulnerable version, 1 if
+one does, 2 for an unreadable manifest or a registry or OSV error.
+
+The tool sends package names (not versions or file contents) to the
+registries (pypi.org, registry.npmjs.org, index.crates.io) and to the OSV
+API (api.osv.dev); it needs network access.
 
 ## Current behaviour (subject to change)
 
@@ -142,12 +169,29 @@ requirements.txt:3 [requirements] requests>=2.20
 - Markers (`; python_version < "3.8"`) are kept but not evaluated: every
   declaration is audited.
 
+## Limitations
+
+- Only advisories in OSV are known; the result is as complete as OSV's data
+  for the ecosystem.
+- Environment markers are not evaluated, so a declaration for Windows only is
+  audited like any other. `-r` and `-c` includes are not followed (pass the
+  included files as arguments), and `[tool.poetry]`, PDM or Hatch-specific
+  tables are not read.
+- npm: deprecated versions count as admitted (npm still installs them);
+  `overrides` and workspaces are not read. Cargo: only crates.io; workspace
+  inheritance is listed as skipped.
+- Release series are the first two version numbers; projects whose
+  maintained lines are organized differently get less useful series floors.
+- A rewritten Cargo requirement is checked on the published versions and on
+  generated versions around every bound, not proven equivalent.
+
 ## Development
 
 ```
 npm install
 npm test
 node dist/cli.js path/to/requirements.txt
+node scripts/differential-cargo/check.mjs 5000 1
 uv run --no-project --with packaging==26.4 python -I scripts/differential-pypi/generate.py cases.json 30000 1
 node scripts/differential-pypi/check.mjs cases.json
 ```

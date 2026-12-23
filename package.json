@@ -1,8 +1,20 @@
 {
   "name": "@rootweave/dependency-range-audit",
   "version": "0.0.0",
-  "private": true,
-  "description": "Audit the version ranges a manifest declares (pyproject.toml, requirements.txt, package.json) against OSV advisories: which known-vulnerable versions each range admits, and the smallest safe lower bound. Not released yet.",
+  "description": "Audit the version ranges a manifest declares (package.json, pyproject.toml, requirements.txt, Cargo.toml) against OSV advisories: the known-vulnerable versions each range admits, and the smallest safe lower bound.",
+  "keywords": [
+    "vulnerability",
+    "osv",
+    "security",
+    "dependencies",
+    "version-range",
+    "semver",
+    "pep440",
+    "cargo",
+    "npm",
+    "pypi",
+    "audit"
+  ],
   "license": "MIT",
   "author": "Rootweave",
   "repository": {
@@ -12,6 +24,9 @@
   "homepage": "https://github.com/Rootweave/dependency-range-audit#readme",
   "bugs": "https://github.com/Rootweave/dependency-range-audit/issues",
   "type": "module",
+  "bin": {
+    "dependency-range-audit": "./dist/cli.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -32,13 +47,13 @@
     "build": "tsc -p tsconfig.json",
     "test": "tsc -p tsconfig.json && node --test test/*.test.mjs"
   },
+  "dependencies": {
+    "semver": "^7.8.6",
+    "smol-toml": "^1.9.1"
+  },
   "devDependencies": {
     "@types/node": "22.20.8",
     "@types/semver": "7.8.0",
     "typescript": "^7.1.2"
-  },
-  "dependencies": {
-    "semver": "^7.8.6",
-    "smol-toml": "^1.9.1"
   }
 }

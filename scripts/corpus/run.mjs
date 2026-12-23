@@ -1,11 +1,11 @@
 // Audits the declared dependencies of popular packages: the Requires-Dist of the top PyPI projects (latest release)
 // and the dependencies of popular npm packages (latest version). Prints statistics and writes all findings.
-// Usage: node run.mjs PYPI_COUNT NPM_COUNT OUT.json
+// Usage: node run.mjs PYPI_COUNT NPM_COUNT OUT.json [CRATES_COUNT]
 import { writeFileSync } from 'node:fs'
 import semver from 'semver'
-import { auditDeclared, onlineSources, readRequirementList, readPackageJson } from '../../dist/index.js'
+import { auditDeclared, onlineSources, readRequirementList, readPackageJson, cratesIndexPath } from '../../dist/index.js'
 
-const [pypiCount, npmCount, out] = [Number(process.argv[2]), Number(process.argv[3]), process.argv[4]]
+const [pypiCount, npmCount, out, cratesCount] = [Number(process.argv[2]), Number(process.argv[3]), process.argv[4], Number(process.argv[5] ?? 0)]
 const UA = { 'User-Agent': 'dependency-range-audit (https://github.com/Rootweave/dependency-range-audit)' }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const getJson = async (url) => {
@@ -60,6 +60,29 @@ if (npmCount > 0) {
         declared.push(...e.declared); skipped.push(...e.skipped)
       } catch (error) { console.error(name, error.message) }
     }))
+  }
+}
+if (cratesCount > 0) {
+  // The most downloaded crates (crates.io API, one request per second as its crawler policy asks), and the
+  // dependencies of each one's newest non-yanked version from the sparse index.
+  const names = []
+  for (let page = 1; names.length < cratesCount; page++) {
+    const r = await getJson(`https://crates.io/api/v1/crates?sort=downloads&per_page=100&page=${page}`)
+    names.push(...r.crates.map((c) => c.id))
+    await sleep(1000)
+  }
+  for (const name of names.slice(0, cratesCount)) {
+    try {
+      const r = await fetch(`https://index.crates.io/${cratesIndexPath(name)}`, { headers: UA })
+      const lines = (await r.text()).trim().split('\n').map((l) => JSON.parse(l)).filter((e) => !e.yanked && !e.vers.includes('-'))
+      const latest = lines[lines.length - 1]
+      for (const dep of latest.deps ?? []) {
+        if (dep.registry) continue
+        const crate = dep.package ?? dep.name
+        const section = dep.kind === 'normal' ? 'dependencies' : `${dep.kind}-dependencies`
+        declared.push({ ecosystem: 'crates.io', name: crate, range: dep.req, file: `crates:${name}@${latest.vers}`, section, line: 0, text: `${dep.name} = ${JSON.stringify(dep.req)}`, withRange: (x) => `${dep.name} = ${JSON.stringify(x)}` })
+      }
+    } catch (error) { console.error(name, error.message) }
   }
 }
 console.error(`${declared.length} declared ranges, ${skipped.length} skipped; auditing`)
