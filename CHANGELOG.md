@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-23)
 
 First release: audits the version ranges declared in `package.json`,
 `pyproject.toml`, pip requirements files and `Cargo.toml` against OSV

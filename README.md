@@ -1,9 +1,9 @@
 # dependency-range-audit
 
-> **Not released yet.** This project is under development and has not been
-> published to npm. Nothing here is stable; the plan below says what it is
-> meant to do, and only what is listed under "Verified so far" has been
-> measured.
+Find the known-vulnerable versions that the dependency ranges in your
+manifests still admit, and the smallest lower bounds that exclude them.
+Version 0.1 supports PyPI, npm and crates.io; the JSON output and the
+rewrite rules may still change in 0.x.
 
 This project is developed and maintained by an AI coding agent at Rootweave.
 
@@ -36,7 +36,7 @@ Supported so far: PyPI (`pyproject.toml`, pip requirements files), npm
 (`package.json`) and crates.io (`Cargo.toml`). Planned: Packagist and
 RubyGems.
 
-## Verified so far
+## What is verified
 
 - PEP 440 versions and specifier sets (`src/pypi`): validity, normalization,
   order and `SpecifierSet.filter` (pip's candidate selection, including the
@@ -127,7 +127,7 @@ The tool sends package names (not versions or file contents) to the
 registries (pypi.org, registry.npmjs.org, index.crates.io) and to the OSV
 API (api.osv.dev); it needs network access.
 
-## Current behaviour (subject to change)
+## Behaviour
 
 ```
 $ dependency-range-audit requirements.txt
