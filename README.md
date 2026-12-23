@@ -89,10 +89,11 @@ RubyGems.
   | Outcome | Count |
   |---|---:|
   | The maintainers chose exactly the safe lower bound computed here | 61 |
+  | They chose the safe lower bound of an older release series computed here | 1 |
   | They chose a higher lower bound | 14 |
   | The old range had no safe version; they widened it | 11 |
   | Their new range still admits known-vulnerable versions, its lowest one included | 27 |
-  | Their new range still admits known-vulnerable versions above its lowest one | 2 |
+  | Their new range still admits known-vulnerable versions above its lowest one | 1 |
 
   The last two rows count advisories published before the merge, with
   today's affected ranges, which may have been corrected since.
