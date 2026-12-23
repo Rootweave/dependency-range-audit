@@ -4,7 +4,7 @@ import { parse as parseToml } from 'smol-toml'
 import { parseRequirement } from './pypi/requirement.js'
 
 export interface Declared {
-  ecosystem: 'PyPI' | 'npm'
+  ecosystem: 'PyPI' | 'npm' | 'crates.io'
   /** The registry name. */
   name: string
   /** The range in the ecosystem's syntax ("" for any version). */
@@ -232,10 +232,73 @@ export function readPackageJson (content: string, file: string): ManifestEntries
   return out
 }
 
+/** Cargo.toml: [dependencies], [dev-dependencies], [build-dependencies], their [target.*] forms, and
+ * [workspace.dependencies]. Renamed dependencies (`package = "..."`) are audited under the crate's name. */
+export function readCargoToml (content: string, file: string): ManifestEntries {
+  const out: ManifestEntries = { declared: [], skipped: [] }
+  const data = parseToml(content) as Record<string, unknown>
+  const table = (x: unknown): Record<string, unknown> | null => (typeof x === 'object' && x !== null && !Array.isArray(x) && !(x instanceof Date) ? x as Record<string, unknown> : null)
+  const lineOf = lineIndex(content)
+  const sections: Array<[string, Record<string, unknown>]> = []
+  for (const kind of ['dependencies', 'dev-dependencies', 'build-dependencies']) {
+    const t = table(data[kind])
+    if (t !== null) sections.push([kind, t])
+  }
+  const targets = table(data.target)
+  if (targets !== null) {
+    for (const [cfg, value] of Object.entries(targets)) {
+      const t = table(value)
+      if (t === null) continue
+      for (const kind of ['dependencies', 'dev-dependencies', 'build-dependencies']) {
+        const deps = table(t[kind])
+        if (deps !== null) sections.push([`target.${cfg}.${kind}`, deps])
+      }
+    }
+  }
+  const workspace = table(data.workspace)
+  const wsDeps = workspace === null ? null : table(workspace.dependencies)
+  if (wsDeps !== null) sections.push(['workspace.dependencies', wsDeps])
+  for (const [section, deps] of sections) {
+    for (const [key, value] of Object.entries(deps)) {
+      const keyAt = content.search(new RegExp(`^\\s*["']?${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']?\\s*=`, 'm'))
+      const line = lineOf(keyAt)
+      const t = table(value)
+      const shown = typeof value === 'string' ? `${key} = ${JSON.stringify(value)}` : `${key} = { ... }`
+      const skip = (reason: string): void => { out.skipped.push({ file, section, line, text: shown, reason }) }
+      let range: string
+      let name = key
+      if (typeof value === 'string') {
+        range = value
+      } else if (t !== null) {
+        if (t.workspace === true) { skip('inherited from the workspace (audit the workspace manifest)'); continue }
+        if (typeof t.registry === 'string' || typeof t['registry-index'] === 'string') { skip('not from crates.io'); continue }
+        if (typeof t.version !== 'string') { skip(typeof t.git === 'string' || typeof t.path === 'string' ? 'a git or path dependency without a version' : 'no version'); continue }
+        range = t.version
+        if (typeof t.package === 'string') name = t.package
+      } else {
+        skip('not a string or table')
+        continue
+      }
+      out.declared.push({
+        ecosystem: 'crates.io',
+        name,
+        range,
+        file,
+        section,
+        line,
+        text: `${key} = ${JSON.stringify(range)}`,
+        withRange: (r) => `${key} = ${JSON.stringify(r)}`
+      })
+    }
+  }
+  return out
+}
+
 export function readManifest (content: string, file: string): ManifestEntries {
   const base = file.replace(/^.*[\\/]/, '')
+  if (base === 'Cargo.toml') return readCargoToml(content, file)
   if (base === 'package.json') return readPackageJson(content, file)
   if (base === 'pyproject.toml') return readPyproject(content, file)
   if (/\.(txt|in)$/.test(base)) return readRequirementsTxt(content, file)
-  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml or a requirements .txt/.in file)`)
+  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml, Cargo.toml or a requirements .txt/.in file)`)
 }

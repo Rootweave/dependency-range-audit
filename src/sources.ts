@@ -3,9 +3,11 @@ import type { PublishedVersion } from './ecosystems.js'
 import type { OsvRecord } from './osv.js'
 
 export interface Sources {
-  versions: (ecosystem: 'PyPI' | 'npm', name: string) => Promise<PublishedVersion[]>
-  advisories: (ecosystem: 'PyPI' | 'npm', name: string) => Promise<OsvRecord[]>
+  versions: (ecosystem: Ecosystem, name: string) => Promise<PublishedVersion[]>
+  advisories: (ecosystem: Ecosystem, name: string) => Promise<OsvRecord[]>
 }
+
+export type Ecosystem = 'PyPI' | 'npm' | 'crates.io'
 
 export class SourceError extends Error {
   override name = 'SourceError'
@@ -32,6 +34,28 @@ async function getJson (fetchFn: Fetch, url: string, init: RequestInit = {}, not
       }
       if (!response.ok) throw new SourceError(`${url}: HTTP ${response.status}`)
       return await response.json()
+    } catch (error) {
+      if (error instanceof SourceError) throw error
+      lastError = error
+      await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt))
+    }
+  }
+  throw new SourceError(`${url}: ${String(lastError)}`)
+}
+
+async function getText (fetchFn: Fetch, url: string): Promise<string | null> {
+  let lastError: unknown
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetchFn(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(60_000) })
+      if (response.status === 404) return null
+      if (response.status === 429 || response.status >= 500) {
+        lastError = new SourceError(`${url}: HTTP ${response.status}`)
+        await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt))
+        continue
+      }
+      if (!response.ok) throw new SourceError(`${url}: HTTP ${response.status}`)
+      return await response.text()
     } catch (error) {
       if (error instanceof SourceError) throw error
       lastError = error
@@ -68,11 +92,32 @@ export function npmVersions (data: unknown): PublishedVersion[] {
   }))
 }
 
+/** The crates.io sparse index: one JSON object per line, with `vers` and `yanked`. */
+export function cratesVersions (text: string): PublishedVersion[] {
+  const out: PublishedVersion[] = []
+  for (const line of text.split('\n')) {
+    if (line.trim() === '') continue
+    const entry = JSON.parse(line) as unknown
+    if (!isObject(entry) || typeof entry.vers !== 'string') throw new SourceError('unexpected crates.io index entry')
+    out.push({ version: entry.vers, yanked: entry.yanked === true })
+  }
+  return out
+}
+
+/** The index path of a crate: 1/a, 2/ab, 3/a/abc, ab/cd/abcd... (lowercase). */
+export function cratesIndexPath (name: string): string {
+  const n = name.toLowerCase()
+  if (n.length <= 2) return `${n.length}/${n}`
+  if (n.length === 3) return `3/${n[0] as string}/${n}`
+  return `${n.slice(0, 2)}/${n.slice(2, 4)}/${n}`
+}
+
 export interface OnlineOptions {
   fetch?: Fetch
   osvApi?: string
   pypi?: string
   npmRegistry?: string
+  cratesIndex?: string
 }
 
 export function onlineSources (options: OnlineOptions = {}): Sources {
@@ -80,6 +125,7 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
   const osvApi = options.osvApi ?? 'https://api.osv.dev'
   const pypi = options.pypi ?? 'https://pypi.org'
   const npmRegistry = options.npmRegistry ?? 'https://registry.npmjs.org'
+  const cratesIndex = options.cratesIndex ?? 'https://index.crates.io'
   const versionCache = new Map<string, Promise<PublishedVersion[]>>()
   const advisoryCache = new Map<string, Promise<OsvRecord[]>>()
   return {
@@ -87,7 +133,9 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
       const key = `${ecosystem}\0${name}`
       let p = versionCache.get(key)
       if (p === undefined) {
-        p = ecosystem === 'PyPI'
+        p = ecosystem === 'crates.io'
+          ? getText(fetchFn, `${cratesIndex}/${cratesIndexPath(name).split('/').map(encodeURIComponent).join('/')}`).then((t) => (t === null ? [] : cratesVersions(t)))
+          : ecosystem === 'PyPI'
           ? getJson(fetchFn, `${pypi}/pypi/${encodeURIComponent(name)}/json`, {}, null).then((d) => (d === null ? [] : pypiVersions(d)))
           : getJson(fetchFn, `${npmRegistry}/${name.startsWith('@') ? '@' + encodeURIComponent(name.slice(1)) : encodeURIComponent(name)}`,
             { headers: { Accept: 'application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8' } }, null)

@@ -8,8 +8,8 @@ import { onlineSources } from './sources.js'
 
 const USAGE = `usage: dependency-range-audit [--json] [--fix] [MANIFEST ...]
 
-Audits the version ranges declared in package.json, pyproject.toml and pip
-requirements files against OSV advisories. Without MANIFEST, uses the ones in
+Audits the version ranges declared in package.json, pyproject.toml, pip
+requirements files and Cargo.toml against OSV advisories. Without MANIFEST, uses the ones in
 the current directory. Exit status: 0 if no range admits a known-vulnerable
 version, 1 if one does, 2 on errors. --fix writes the suggested ranges into
 the manifests (only verified rewrites, only where a declaration is found
@@ -60,7 +60,7 @@ async function main (argv: string[]): Promise<number> {
     else if (arg === '-h' || arg === '--help') { console.log(USAGE); return 0 } else if (arg.startsWith('-')) { console.error(`unknown option ${arg}\n${USAGE}`); return 2 } else files.push(arg)
   }
   if (files.length === 0) {
-    for (const f of ['package.json', 'pyproject.toml', 'requirements.txt']) if (existsSync(f)) files.push(f)
+    for (const f of ['package.json', 'pyproject.toml', 'requirements.txt', 'Cargo.toml']) if (existsSync(f)) files.push(f)
     if (files.length === 0) { console.error(`no manifest found in the current directory\n${USAGE}`); return 2 }
   }
   const declared: Declared[] = []

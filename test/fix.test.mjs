@@ -59,3 +59,10 @@ test('package.json: any spacing, aliases, other sections untouched', async () =>
   // ~1.5.0 admits only 1.5.x, all vulnerable: there is no floor to raise, so nothing is written.
   assert.equal(r.applied.length, 1)
 })
+
+test('Cargo.toml: string and table forms; the same range text elsewhere is not touched', async () => {
+  const content = '[package]\nname = "x"\n[package.metadata]\nnote = ">=1.0.0"\n[dependencies]\na = ">=1.0.0"\nb = { version = ">=1.0.0", features = ["x"] }\n'
+  const r = await fix(content, 'Cargo.toml')
+  assert.equal(r.content, '[package]\nname = "x"\n[package.metadata]\nnote = ">=1.0.0"\n[dependencies]\na = ">=2.0.0"\nb = { version = ">=2.0.0", features = ["x"] }\n')
+  assert.equal(r.applied.length, 2)
+})

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readRequirementsTxt, readPyproject, readPackageJson, readManifest } from '../dist/index.js'
+import { readRequirementsTxt, readPyproject, readPackageJson, readCargoToml, readManifest } from '../dist/index.js'
 
 test('requirements files', () => {
   const { declared, skipped } = readRequirementsTxt([
@@ -52,7 +52,7 @@ test('package.json', () => {
   assert.deepEqual(declared.map((d) => [d.section, d.name, d.range]), [['dependencies', 'lodash', '^4.17.0'], ['dependencies', 'ws', '^7.0.0'], ['devDependencies', '@scope/p', '~1.2']])
   assert.equal(declared[1].withRange('^7.5.10'), '"ws": "npm:ws@^7.5.10"')
   assert.equal(skipped.length, 3)
-  assert.throws(() => readManifest('', 'Cargo.toml'))
+  assert.throws(() => readManifest('', 'Gemfile'))
 })
 
 test('review 1, F3 and F6: comment lines end continuations; attached option values', () => {
@@ -64,4 +64,30 @@ test('review 1, F3 and F6: comment lines end continuations; attached option valu
 test('review 1, F9: package.json lines are found in their own section', () => {
   const { declared } = readPackageJson('{\n  "name": "react",\n  "dependencies": {\n    "react": "^1.0.0"\n  }\n}\n', 'package.json')
   assert.equal(declared[0].line, 4)
+})
+
+test('Cargo.toml', () => {
+  const { declared, skipped } = readCargoToml(`
+[package]
+name = "x"
+[dependencies]
+serde = "1.0"
+hyper = { version = "0.14", features = ["full"] }
+renamed = { package = "real-crate", version = "^2" }
+local = { path = "../local" }
+both = { path = "../both", version = "0.3" }
+shared = { workspace = true }
+other = { version = "1", registry = "private" }
+[dev-dependencies]
+tokio = "1"
+[target.'cfg(unix)'.dependencies]
+nix = ">=0.20, <0.30"
+[workspace.dependencies]
+anyhow = "1.0.70"
+`, 'Cargo.toml')
+  assert.deepEqual(declared.map((d) => [d.section, d.name, d.range]), [
+    ['dependencies', 'serde', '1.0'], ['dependencies', 'hyper', '0.14'], ['dependencies', 'real-crate', '^2'], ['dependencies', 'both', '0.3'],
+    ['dev-dependencies', 'tokio', '1'], ['target.cfg(unix).dependencies', 'nix', '>=0.20, <0.30'], ['workspace.dependencies', 'anyhow', '1.0.70']
+  ])
+  assert.deepEqual(skipped.map((s) => s.reason), ['a git or path dependency without a version', 'inherited from the workspace (audit the workspace manifest)', 'not from crates.io'])
 })

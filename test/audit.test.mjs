@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { auditRange, distinctAdvisories, pypi, npm, rangeContains, affects } from '../dist/index.js'
+import { auditRange, distinctAdvisories, pypi, npm, cargo, rangeContains, affects } from '../dist/index.js'
 
 const pub = (...vs) => vs.map((version) => (typeof version === 'string' ? { version } : version))
 const record = (id, ecosystem, name, events, extra = {}) => ({ id, affected: [{ package: { ecosystem, name }, ranges: [{ type: 'ECOSYSTEM', events }] }], ...extra })
@@ -118,5 +118,21 @@ test('series floors: an older release series can be made safe on its own', () =>
   ])
   const n = auditRange(npm, 'p', '>=1.0.0', pub('1.0.0', '1.0.1', '2.0.0', '2.0.1'),
     [{ id: 'A', affected: [{ package: { ecosystem: 'npm', name: 'p' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.0.1' }, { introduced: '2.0.0' }, { fixed: '2.0.1' }] }] }] }])
-  assert.deepEqual(n.seriesFloors.map((s) => [s.series, s.floor]), [['1.x', '1.0.1']])
+  assert.deepEqual(n.seriesFloors.map((s) => [s.series, s.floor]), [['1.0', '1.0.1']])
+})
+
+test('crates.io: Cargo requirements keep their form', () => {
+  const versions = pub('0.9.0', '1.0.0', '1.2.0', '1.2.5', { version: '1.2.6', yanked: true }, '1.3.0', '2.0.0', '1.4.0-rc.1')
+  const records = [{ id: 'A', affected: [{ package: { ecosystem: 'crates.io', name: 'c' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0.0.0-0' }, { fixed: '1.2.5' }] }] }] }]
+  const floor = (range) => auditRange(cargo, 'c', range, versions, records)
+  assert.equal(floor('1.0').rewritten, '1.2.5')
+  assert.equal(floor('^1.0.0').rewritten, '^1.2.5')
+  assert.equal(floor('~1.2').rewritten, '~1.2.5')
+  assert.equal(floor('1.*').rewritten, '^1.2.5')
+  assert.equal(floor('>=0.9, <2').rewritten, '>=1.2.5, <2')
+  assert.equal(floor('*').rewritten, '>=1.2.5')
+  assert.deepEqual(floor('1.0').admitted, ['1.0.0', '1.2.0', '1.2.5', '1.3.0'], 'yanked versions and pre-releases are not admitted')
+  assert.equal(floor('=1.2.0').status, 'no-safe-version')
+  // 0.x caret ranges stay within their minor version: ^0.9 cannot become ^1.2.5.
+  assert.equal(floor('0.9').status, 'no-safe-version')
 })

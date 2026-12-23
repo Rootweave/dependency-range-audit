@@ -32,8 +32,9 @@ report, from the registry's published versions and the
 4. the rewritten range in the ecosystem's own syntax, with the smallest
    textual change, checked to admit exactly the intended versions.
 
-Planned order: PyPI (`pyproject.toml`, `requirements.txt`) and npm
-(`package.json`) first, then crates.io, Packagist and RubyGems.
+Supported so far: PyPI (`pyproject.toml`, pip requirements files), npm
+(`package.json`) and crates.io (`Cargo.toml`). Planned: Packagist and
+RubyGems.
 
 ## Verified so far
 
@@ -44,11 +45,17 @@ Planned order: PyPI (`pyproject.toml`, `requirements.txt`) and npm
   cases, 90,000 of them with versions next to the specifiers' bounds
   (`scripts/differential-pypi`). npm ranges are evaluated with
   [node-semver](https://www.npmjs.com/package/semver), npm's own library.
+- Cargo version requirements (`src/cargo`, a port of the Rust
+  [semver](https://crates.io/crates/semver) crate that Cargo uses): parsing
+  and matching agree with semver 1.0.28 on 15,000 random requirements and
+  122,640 version checks (`scripts/differential-cargo`).
 - OSV evaluation: for every published version of 11 packages (Django,
   requests, Jinja2, PyYAML, urllib3, Pillow, lodash, minimist, axios,
-  express, ws; 1,697 versions), the advisories found here and the ones
-  osv.dev's API returns for the version are the same: 45,005 of 45,005
-  (version, advisory) pairs (`scripts/compare-osv-api`, 2026-12-23).
+  express, ws; 1,697 versions) and 8 crates (tokio, hyper, openssl, time,
+  regex, smallvec, chrono, nix; 1,211 versions), the advisories found here
+  and the ones osv.dev's API returns for the version are the same: 45,005
+  of 45,005 and 6,441 of 6,441 (version, advisory) pairs
+  (`scripts/compare-osv-api`, 2026-12-23).
 - A first run on real declarations (`scripts/corpus`, 2026-12-23): the
   `Requires-Dist` of the 300 most downloaded PyPI projects (2,436 ranges) and
   the dependencies of 300 widely installed npm packages (1,252 ranges):
@@ -104,7 +111,9 @@ requirements.txt:3 [requirements] requests>=2.20
 - A version is *admitted* if the ecosystem's installer could pick it for the
   range: pip's rules for PyPI (pre-releases only if a clause names one or
   nothing else matches; yanked releases only if nothing else matches),
-  node-semver's `satisfies` for npm.
+  node-semver's `satisfies` for npm, the semver crate's `matches` for
+  Cargo (yanked crates are not admitted, as Cargo does not pick them for a
+  new resolution).
 - The *smallest safe lower bound* is the smallest admitted version above
   every known-vulnerable admitted version, for all advisories together. If
   the newest admitted version is vulnerable, no lower bound helps; the
@@ -112,8 +121,8 @@ requirements.txt:3 [requirements] requests>=2.20
 - With several release series (Django 5.2 and 6.x), that floor can force
   the newest series although an older one has safe releases. The report
   then also gives, per older series, the smallest admitted version above
-  the series' newest vulnerable one (PyPI series: the first two release
-  numbers; npm: what a caret range shares), the Requires-Python it needs,
+  the series' newest vulnerable one (a series: the first two release
+  numbers, such as 5.2 or 1.38), the Requires-Python it needs,
   and the vulnerable newer versions such a bound still admits:
 
   ```
@@ -124,7 +133,8 @@ requirements.txt:3 [requirements] requests>=2.20
   ```
 - A rewrite is suggested only if it admits exactly the admitted versions at
   or above the floor (checked on all published versions; for npm also with
-  node-semver's `subset` in both directions). `--fix` writes it into the
+  node-semver's `subset` in both directions; for Cargo also on generated
+  versions around every bound, pre-releases included). `--fix` writes it into the
   manifest only where the declaration occurs exactly once.
 - Advisories whose ranges cannot be evaluated (a bound that is not a valid
   version, such as PyTorch's `2.6.0-cu124`) are reported, not ignored.

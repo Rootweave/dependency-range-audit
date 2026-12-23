@@ -3,6 +3,7 @@ import semver from 'semver'
 import { filterVersions, isPinned, namesPrerelease, parseSpecifiers, type Clause } from './pypi/specifier.js'
 import { compareParsed, compareVersions as comparePep440, isPrerelease, parseVersion } from './pypi/version.js'
 import { normalizeName as normalizePypiName } from './pypi/requirement.js'
+import { compareVersions as compareCargo, isValidVersion as isValidCargo, matches as cargoMatches, parseReq as parseCargoReq, parseVersion as parseCargoVersion, type Comparator as CargoComparator } from './cargo/semver.js'
 
 /** A published version as the registry lists it. */
 export interface PublishedVersion {
@@ -17,7 +18,7 @@ export interface PublishedVersion {
 
 export interface Ecosystem {
   /** The OSV ecosystem name. */
-  osv: 'PyPI' | 'npm'
+  osv: 'PyPI' | 'npm' | 'crates.io'
   normalizeName: (name: string) => string
   isValid: (version: string) => boolean
   compare: (a: string, b: string) => number
@@ -25,7 +26,7 @@ export interface Ecosystem {
   isPrerelease: (version: string) => boolean
   /** Whether the range text is valid in this ecosystem. */
   isValidRange: (range: string) => boolean
-  /** The release series of a version (PyPI: major.minor; npm: the versions a caret range would share). */
+  /** The release series of a version: its first two release numbers (major.minor). */
   series: (version: string) => string
   /** The published versions the range admits, ascending. */
   admitted: (range: string, published: PublishedVersion[]) => string[]
@@ -212,11 +213,93 @@ export const npm: Ecosystem = {
   isValidRange: (range) => semver.validRange(range) !== null,
   series: (v) => {
     const p = semver.parse(v)
-    if (p === null) return v
-    return p.major > 0 ? `${p.major}.x` : p.minor > 0 ? `0.${p.minor}.x` : `0.0.${p.patch}`
+    return p === null ? v : `${p.major}.${p.minor}`
   },
   admitted: npmAdmitted,
   raiseFloor: npmRaiseFloor
 }
 
-export const ecosystems = { PyPI: pypi, npm } as const
+// --- crates.io ---
+
+function cargoAdmitted (range: string, published: PublishedVersion[]): string[] {
+  const req = parseCargoReq(range)
+  // Cargo does not pick yanked versions for a new resolution.
+  return sortAscending(cargo, published
+    .filter((p) => p.yanked !== true && isValidCargo(p.version))
+    .map((p) => p.version)
+    .filter((v) => cargoMatches(req, parseCargoVersion(v))))
+}
+
+/** Versions around every number in the requirements and the floor, with pre-releases: where two ranges can differ. */
+function cargoProbe (reqs: CargoComparator[][], floor: string, published: PublishedVersion[]): string[] {
+  const out = new Set<string>(published.map((p) => p.version).filter(isValidCargo))
+  const f = parseCargoVersion(floor)
+  const points: Array<[bigint, bigint, bigint]> = [[f.major, f.minor, f.patch]]
+  for (const req of reqs) for (const c of req) points.push([c.major, c.minor ?? 0n, c.patch ?? 0n])
+  for (const [M, m, p] of points) {
+    for (const dM of [-1n, 0n, 1n]) {
+      for (const dm of [-1n, 0n, 1n]) {
+        for (const dp of [-1n, 0n, 1n]) {
+          const v = [M + dM, dM === 0n ? m + dm : 0n, dM === 0n && dm === 0n ? p + dp : 0n]
+          if (v.some((x) => x < 0n)) continue
+          const base = v.join('.')
+          out.add(base)
+          out.add(`${base}-alpha`)
+          out.add(`${base}-0`)
+          out.add(`${M + dM}.${m + dm < 0n ? 0n : m + dm}.999`)
+        }
+      }
+    }
+  }
+  for (const req of reqs) for (const c of req) if (c.pre !== '' && c.patch !== null && c.minor !== null) out.add(`${c.major}.${c.minor}.${c.patch}-${c.pre}`)
+  return [...out]
+}
+
+function cargoRaiseFloor (range: string, floor: string, published: PublishedVersion[]): string | null {
+  let original: CargoComparator[]
+  try { original = parseCargoReq(range) } catch { return null }
+  const f = parseCargoVersion(floor)
+  if (f.pre !== '') return null
+  const candidates: string[] = []
+  const replace = (c: CargoComparator, text: string): string => range.slice(0, c.start) + text + range.slice(c.end)
+  for (const c of original) {
+    if (c.op === '^') candidates.push(replace(c, range.slice(c.start, c.end).trimStart().startsWith('^') ? `^${floor}` : floor))
+    if (c.op === '~') candidates.push(replace(c, `~${floor}`))
+    if (c.op === '>=' || c.op === '>') candidates.push(replace(c, `>=${floor}`))
+    if (c.op === '*') candidates.push(replace(c, `^${floor}`))
+  }
+  candidates.push(original.length === 0 ? `>=${floor}` : `${range.trimEnd()}, >=${floor}`)
+  for (const candidate of candidates) {
+    let req: CargoComparator[]
+    try { req = parseCargoReq(candidate) } catch { continue }
+    const probe = cargoProbe([original, req], floor, published)
+    const ok = probe.every((v) => {
+      const pv = parseCargoVersion(v)
+      const want = (original.length === 0 ? pv.pre === '' : cargoMatches(original, pv)) && compareCargo(v, floor) >= 0
+      return cargoMatches(req, pv) === want
+    })
+    if (ok) return candidate
+  }
+  return null
+}
+
+export const cargo: Ecosystem = {
+  osv: 'crates.io',
+  normalizeName: (name) => name.toLowerCase().replace(/_/g, '-'),
+  isValid: isValidCargo,
+  compare: compareCargo,
+  same: (a, b) => isValidCargo(a) && isValidCargo(b) && compareCargo(a, b) === 0,
+  isPrerelease: (v) => isValidCargo(v) && parseCargoVersion(v).pre !== '',
+  isValidRange: (range) => {
+    try { parseCargoReq(range); return true } catch { return false }
+  },
+  series: (v) => {
+    if (!isValidCargo(v)) return v
+    const p = parseCargoVersion(v)
+    return `${p.major}.${p.minor}`
+  },
+  admitted: cargoAdmitted,
+  raiseFloor: cargoRaiseFloor
+}
+
+export const ecosystems = { PyPI: pypi, npm, 'crates.io': cargo } as const
