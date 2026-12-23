@@ -65,8 +65,10 @@ for (const row of rows) {
     const after = auditRange(pypi, row.name, row.after, versions, records)
     const humanLowest = after.admitted[0] ?? null
     Object.assign(detail, { status: before.status, safeFloor: before.safeFloor, rewritten: before.rewritten, humanLowest, afterVulnerable: after.vulnerable.map((v) => v.version), nextSafeOutside: before.nextSafeOutside })
+    detail.seriesFloors = before.seriesFloors.map((f) => f.floor)
     if (before.status === 'ok') outcome = 'before admitted no known-vulnerable version'
     else if (before.status === 'no-versions') outcome = 'before admitted no version'
+    else if (after.vulnerable.length > 0 && before.seriesFloors.some((f) => f.floor === humanLowest)) outcome = 'same as a series floor'
     else if (after.vulnerable.length > 0) {
       outcome = after.vulnerable[0].version === humanLowest
         ? 'after still admits known-vulnerable versions, including its lowest'
@@ -74,6 +76,7 @@ for (const row of rows) {
     }
     else if (before.status === 'no-safe-version') outcome = 'no safe version in the old range; maintainers widened it'
     else if (humanLowest === before.safeFloor) outcome = 'same floor'
+    else if (before.seriesFloors.some((f) => f.floor === humanLowest)) outcome = 'same as a series floor'
     else if (humanLowest !== null && pypi.compare(humanLowest, before.safeFloor) > 0) outcome = 'maintainers chose a higher floor'
     else outcome = 'maintainers chose a lower floor'
   } catch (error) {

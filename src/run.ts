@@ -9,6 +9,8 @@ export interface Finding {
   audit: RangeAudit
   /** The declaration with the rewritten range, if there is one. */
   suggestion: string | null
+  /** The declaration with each series floor's rewritten range (see RangeAudit.seriesFloors). */
+  seriesSuggestions: Array<string | null>
 }
 
 export interface Report {
@@ -40,7 +42,8 @@ export async function auditDeclared (declared: Declared[], skipped: Skipped[], s
       const [published, records] = await Promise.all([sources.versions(d.ecosystem, d.name), sources.advisories(d.ecosystem, d.name)])
       const audit = auditRange(eco, d.name, d.range, published, records)
       const suggestion = audit.rewritten === null ? null : d.withRange(audit.rewritten)
-      return { finding: { declared: plain(d), audit, suggestion } }
+      const seriesSuggestions = audit.seriesFloors.map((s) => (s.rewritten === null ? null : d.withRange(s.rewritten)))
+      return { finding: { declared: plain(d), audit, suggestion, seriesSuggestions } }
     } catch (error) {
       return { error: { declared: plain(d), error: (error as Error).message } }
     }

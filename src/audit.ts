@@ -74,6 +74,21 @@ export interface RangeAudit {
   unevaluated: string[]
   /** The advisories that affect admitted versions, one id per vulnerability (see distinctAdvisories). */
   distinct: string[]
+  /**
+   * Lower bounds below safeFloor that make an older release series safe (e.g. Django 5.2.19 when some 6.0 versions
+   * are vulnerable): each excludes every vulnerable version up to its series, but newer series keep the listed
+   * vulnerable versions.
+   */
+  seriesFloors: SeriesFloor[]
+}
+
+export interface SeriesFloor {
+  series: string
+  floor: string
+  rewritten: string | null
+  requiresPython: string | null
+  /** Admitted versions at or above `floor` that are known to be vulnerable. */
+  stillVulnerable: string[]
 }
 
 export function auditRange (eco: Ecosystem, name: string, range: string, published: PublishedVersion[], records: OsvRecord[]): RangeAudit {
@@ -105,6 +120,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     requiresPython: null,
     nextSafeOutside: null,
     unevaluated: [...unevaluated].sort(),
+    seriesFloors: [],
     distinct: distinctAdvisories([...new Set(vulnerable.flatMap((v) => v.advisories))], records)
   }
   if (admitted.length === 0) return { ...result, status: 'no-versions' }
@@ -120,8 +136,31 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     return { ...result, status: 'no-safe-version', nextSafeOutside: outside ?? null, requiresPython: requiresPythonOf(outside), unevaluated: [...unevaluated].sort() }
   }
   const floor = above[0] as string
+  // Per release series below the floor's: the smallest admitted version above the series' newest vulnerable one.
+  const seriesFloors: SeriesFloor[] = []
+  const isVulnerable = new Set(vulnerable.map((v) => v.version))
+  const bySeries = new Map<string, string[]>()
+  for (const v of admitted) {
+    const key = eco.series(v)
+    bySeries.set(key, [...(bySeries.get(key) ?? []), v])
+  }
+  for (const [series, versions] of bySeries) {
+    const lastBad = versions.map((v) => isVulnerable.has(v)).lastIndexOf(true)
+    const candidate = lastBad < 0 ? versions[0] : versions[lastBad + 1]
+    if (candidate === undefined || eco.compare(candidate, floor) >= 0) continue
+    // Only series whose own vulnerable versions it excludes, and that are not entirely safe below the floor.
+    if (lastBad < 0 && !admitted.some((v) => isVulnerable.has(v) && eco.compare(v, candidate) < 0)) continue
+    seriesFloors.push({
+      series,
+      floor: candidate,
+      rewritten: eco.raiseFloor(range, candidate, published),
+      requiresPython: requiresPythonOf(candidate),
+      stillVulnerable: vulnerable.map((v) => v.version).filter((v) => eco.compare(v, candidate) > 0)
+    })
+  }
   return {
     ...result,
+    seriesFloors,
     status: 'raise-floor',
     safeFloor: floor,
     rewritten: eco.raiseFloor(range, floor, published),

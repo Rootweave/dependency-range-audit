@@ -25,6 +25,8 @@ export interface Ecosystem {
   isPrerelease: (version: string) => boolean
   /** Whether the range text is valid in this ecosystem. */
   isValidRange: (range: string) => boolean
+  /** The release series of a version (PyPI: major.minor; npm: the versions a caret range would share). */
+  series: (version: string) => string
   /** The published versions the range admits, ascending. */
   admitted: (range: string, published: PublishedVersion[]) => string[]
   /**
@@ -121,6 +123,11 @@ export const pypi: Ecosystem = {
   isValidRange: (range) => {
     try { parseSpecifiers(range); return true } catch { return false }
   },
+  series: (v) => {
+    const p = parseVersion(v)
+    if (p === null) return v
+    return (p.epoch !== '0' ? `${p.epoch}!` : '') + p.release.slice(0, 2).join('.')
+  },
   admitted: pypiAdmitted,
   raiseFloor: pypiRaiseFloor
 }
@@ -203,6 +210,11 @@ export const npm: Ecosystem = {
   same: (a, b) => semver.valid(a) !== null && semver.valid(b) !== null && semver.eq(a, b),
   isPrerelease: (v) => semver.prerelease(v) !== null,
   isValidRange: (range) => semver.validRange(range) !== null,
+  series: (v) => {
+    const p = semver.parse(v)
+    if (p === null) return v
+    return p.major > 0 ? `${p.major}.x` : p.minor > 0 ? `0.${p.minor}.x` : `0.0.${p.patch}`
+  },
   admitted: npmAdmitted,
   raiseFloor: npmRaiseFloor
 }

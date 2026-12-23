@@ -109,6 +109,19 @@ requirements.txt:3 [requirements] requests>=2.20
   every known-vulnerable admitted version, for all advisories together. If
   the newest admitted version is vulnerable, no lower bound helps; the
   report names the next safe version outside the range, if there is one.
+- With several release series (Django 5.2 and 6.x), that floor can force
+  the newest series although an older one has safe releases. The report
+  then also gives, per older series, the smallest admitted version above
+  the series' newest vulnerable one (PyPI series: the first two release
+  numbers; npm: what a caret range shares), the Requires-Python it needs,
+  and the vulnerable newer versions such a bound still admits:
+
+  ```
+  django>=5.2
+    smallest safe lower bound: 6.1.4 (Requires-Python >=3.12)
+    suggested: django>=6.1.4
+    or, for the 5.2 series: django>=5.2.20 (Requires-Python >=3.10; still admits 15 known-vulnerable newer versions: 6.0, 6.0.1, 6.0.2, ... 6.1.2, 6.1.3)
+  ```
 - A rewrite is suggested only if it admits exactly the admitted versions at
   or above the floor (checked on all published versions; for npm also with
   node-semver's `subset` in both directions). `--fix` writes it into the

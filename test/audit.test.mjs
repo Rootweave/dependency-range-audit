@@ -103,3 +103,20 @@ test('review 1, F10: a null range is reported as unevaluated', () => {
   const a = auditRange(pypi, 'pkg', '', pub('1.0'), [{ id: 'X', affected: [{ package: { ecosystem: 'PyPI', name: 'pkg' }, ranges: [null] }] }])
   assert.deepEqual(a.unevaluated, ['X'])
 })
+
+test('series floors: an older release series can be made safe on its own', () => {
+  const versions = pub('5.2', '5.2.1', '5.2.2', '6.0', '6.0.1', '6.1', '6.1.1')
+  const records = [
+    record('A', 'PyPI', 'django', [{ introduced: '5.2' }, { fixed: '5.2.2' }, { introduced: '6.0' }, { fixed: '6.0.1' }]),
+    record('B', 'PyPI', 'django', [{ introduced: '6.1' }, { fixed: '6.1.1' }])
+  ]
+  const a = auditRange(pypi, 'django', '>=5.2', versions, records)
+  assert.equal(a.safeFloor, '6.1.1')
+  assert.deepEqual(a.seriesFloors.map((s) => [s.series, s.floor, s.rewritten, s.stillVulnerable]), [
+    ['5.2', '5.2.2', '>=5.2.2', ['6.0', '6.1']],
+    ['6.0', '6.0.1', '>=6.0.1', ['6.1']]
+  ])
+  const n = auditRange(npm, 'p', '>=1.0.0', pub('1.0.0', '1.0.1', '2.0.0', '2.0.1'),
+    [{ id: 'A', affected: [{ package: { ecosystem: 'npm', name: 'p' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.0.1' }, { introduced: '2.0.0' }, { fixed: '2.0.1' }] }] }] }])
+  assert.deepEqual(n.seriesFloors.map((s) => [s.series, s.floor]), [['1.x', '1.0.1']])
+})

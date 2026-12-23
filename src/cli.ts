@@ -35,6 +35,11 @@ function printText (report: Report): void {
     if (a.status === 'raise-floor') {
       console.log(`  smallest safe lower bound: ${a.safeFloor as string}${a.requiresPython !== null ? ` (Requires-Python ${a.requiresPython})` : ''}`)
       console.log(f.suggestion !== null ? `  suggested: ${f.suggestion}` : '  (no rewrite of the range was verified; raise the lower bound by hand)')
+      a.seriesFloors.forEach((sf, i) => {
+        const rest = sf.stillVulnerable
+        const py = sf.requiresPython !== null ? `, Requires-Python ${sf.requiresPython}` : ''
+        console.log(`  or, for the ${sf.series} series: ${f.seriesSuggestions[i] ?? sf.floor} (${py.slice(2)}${py === '' ? '' : '; '}still admits ${rest.length} known-vulnerable newer ${rest.length === 1 ? 'version' : 'versions'}: ${summarize(rest)})`)
+      })
     } else {
       console.log(`  the newest admitted version is vulnerable; ${a.nextSafeOutside !== null ? `the next safe version, ${a.nextSafeOutside}${a.requiresPython !== null ? ` (Requires-Python ${a.requiresPython})` : ''}, is outside the range` : 'no safe newer version is published'}`)
     }
