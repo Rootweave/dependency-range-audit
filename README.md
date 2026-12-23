@@ -160,7 +160,7 @@ as annotations on the manifest lines:
 
 ```yaml
 - run: npx --yes @rootweave/dependency-range-audit@0.2.0 --sarif > range-audit.sarif || [ $? -eq 1 ]
-- uses: github/codeql-action/upload-sarif@v3
+- uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: range-audit.sarif
 ```
