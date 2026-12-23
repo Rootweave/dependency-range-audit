@@ -1,0 +1,121 @@
+// The command line: dependency-range-audit [--json | --sarif] [--fix] [MANIFEST ...]
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { applyFixes } from './fix.js'
+import { toSarif } from './sarif.js'
+import { readManifest, type Declared, type Skipped } from './manifests.js'
+import { auditDeclared, type Report } from './run.js'
+import { onlineSources, type Sources } from './sources.js'
+
+const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [MANIFEST ...]
+
+Audits the version ranges declared in package.json, pyproject.toml, pip
+requirements files, Cargo.toml, composer.json, Gemfile, *.gemspec and MSBuild
+project files (*.csproj, Directory.Packages.props) against OSV advisories. Without MANIFEST, uses the ones in the current directory.
+Exit status: 0 if no range admits a known-vulnerable version, 1 if one does,
+2 on errors. --fix writes the suggested ranges into the manifests: only
+verified rewrites, and only edits after which the re-read manifest differs in
+that one declaration and nothing else. --sarif prints SARIF 2.1.0 (for code
+scanning) instead of the report.`
+
+function summarize (versions: string[]): string {
+  if (versions.length <= 6) return versions.join(', ')
+  return `${versions.slice(0, 3).join(', ')}, ... ${versions.slice(-2).join(', ')}`
+}
+
+function printText (report: Report, out: (line: string) => void): void {
+  const console = { log: out }
+  for (const f of report.findings) {
+    const { declared: d, audit: a } = f
+    if (a.status === 'ok') continue
+    console.log(`${d.file}:${d.line} [${d.section}] ${d.text}`)
+    if (d.note !== undefined) console.log(`  note: ${d.note}`)
+    if (a.status === 'no-versions') {
+      console.log('  admits no published version')
+      continue
+    }
+    const ids = a.distinct
+    console.log(`  admits ${a.admitted.length} published versions; ${a.vulnerable.length} known-vulnerable: ${summarize(a.vulnerable.map((v) => v.version))}`)
+    console.log(`  ${ids.length} ${ids.length === 1 ? 'vulnerability' : 'vulnerabilities'}: ${ids.length <= 8 ? ids.join(', ') : `${ids.slice(0, 8).join(', ')}, ... (--json lists all)`}`)
+    const lowest = a.admitted[0]
+    if (d.ecosystem === 'NuGet' && lowest !== undefined && a.vulnerable[0]?.version === lowest && !/[*]/.test(d.range)) {
+      console.log(`  NuGet installs the lowest admitted version, ${lowest}, which is known-vulnerable`)
+    }
+    if (a.status === 'raise-floor') {
+      console.log(`  smallest safe lower bound: ${a.safeFloor as string}${a.requiresPython !== null ? ` (Requires-Python ${a.requiresPython})` : ''}`)
+      console.log(f.suggestion !== null ? `  suggested: ${f.suggestion}` : '  (no rewrite of the range was verified; raise the lower bound by hand)')
+      a.seriesFloors.forEach((sf, i) => {
+        const rest = sf.stillVulnerable
+        const py = sf.requiresPython !== null ? `, Requires-Python ${sf.requiresPython}` : ''
+        console.log(`  or, for the ${sf.series} series: ${f.seriesSuggestions[i] ?? `lower bound ${sf.floor} (no rewrite verified)`} (${py.slice(2)}${py === '' ? '' : '; '}still admits ${rest.length} known-vulnerable newer ${rest.length === 1 ? 'version' : 'versions'}: ${summarize(rest)})`)
+      })
+    } else {
+      console.log(`  the newest admitted version is vulnerable; ${a.nextSafeOutside !== null ? `the next safe version, ${a.nextSafeOutside}${a.requiresPython !== null ? ` (Requires-Python ${a.requiresPython})` : ''}, is outside the range` : 'no safe newer version is published'}`)
+    }
+    if (a.unevaluated.length > 0) console.log(`  could not evaluate: ${a.unevaluated.join(', ')}`)
+  }
+  for (const e of report.errors) console.log(`${e.declared.file}:${e.declared.line} ${e.declared.text}\n  error: ${e.error}`)
+  const bad = report.findings.filter((f) => f.audit.vulnerable.length > 0).length
+  console.log(`\n${report.findings.length} ranges audited, ${bad} admit known-vulnerable versions, ${report.skipped.length} declarations skipped, ${report.errors.length} errors.`)
+}
+
+export interface CliOptions {
+  sources?: Sources
+  /** The directory manifests are found in and relative paths are resolved against. */
+  cwd?: string
+  out?: (line: string) => void
+  err?: (line: string) => void
+}
+
+/** Runs the command line; returns the exit status. */
+export async function runCli (argv: string[], options: CliOptions = {}): Promise<number> {
+  const cwd = options.cwd ?? process.cwd()
+  const console = { log: options.out ?? ((line: string) => process.stdout.write(line + '\n')), error: options.err ?? ((line: string) => process.stderr.write(line + '\n')) }
+  const at = (file: string): string => resolve(cwd, file)
+  let json = false
+  let sarif = false
+  let fix = false
+  const files: string[] = []
+  for (const arg of argv) {
+    if (arg === '--json') json = true
+    else if (arg === '--sarif') sarif = true
+    else if (arg === '--fix') fix = true
+    else if (arg === '-h' || arg === '--help') { console.log(USAGE); return 0 } else if (arg.startsWith('-')) { console.error(`unknown option ${arg}\n${USAGE}`); return 2 } else files.push(arg)
+  }
+  if (files.length === 0) {
+    for (const f of ['package.json', 'pyproject.toml', 'requirements.txt', 'Cargo.toml', 'composer.json', 'Gemfile', 'Directory.Packages.props']) if (existsSync(at(f))) files.push(f)
+    for (const f of readdirSync(cwd)) if (/\.(cs|fs|vb)proj$|\.gemspec$/i.test(f)) files.push(f)
+    if (files.length === 0) { console.error(`no manifest found in the current directory\n${USAGE}`); return 2 }
+  }
+  const declared: Declared[] = []
+  const skipped: Skipped[] = []
+  const contents = new Map<string, string>()
+  for (const file of files) {
+    try {
+      const content = readFileSync(at(file), 'utf8')
+      contents.set(file, content)
+      const entries = readManifest(content.replace(/^\uFEFF/, ''), file)
+      declared.push(...entries.declared)
+      skipped.push(...entries.skipped)
+    } catch (error) {
+      console.error(`${file}: ${(error as Error).message}`)
+      return 2
+    }
+  }
+  const report = await auditDeclared(declared, skipped, options.sources ?? onlineSources())
+  if (sarif) console.log(JSON.stringify(toSarif(report), null, 2))
+  else if (json) console.log(JSON.stringify(report, null, 2))
+  else printText(report, console.log)
+  if (fix) {
+    for (const [file, content] of contents) {
+      const result = applyFixes(content, file, report.findings)
+      if (result.applied.length > 0) writeFileSync(at(file), result.content)
+      const log = json || sarif ? console.error : console.log
+      for (const f of result.applied) log(`fixed ${file}:${f.declared.line}: ${f.suggestion as string}`)
+      for (const n of result.notApplied) log(`not fixed ${file}:${n.finding.declared.line}: ${n.reason}`)
+    }
+  }
+  if (report.errors.length > 0) return 2
+  return report.findings.some((f) => f.audit.vulnerable.length > 0) ? 1 : 0
+}
+
