@@ -103,6 +103,13 @@ Supported: PyPI (`pyproject.toml` including Poetry's
   versions; the run raised no errors. These numbers count advisories that
   OSV lists today, including ones for versions far below the declared
   bound's intent.
+- Poetry projects (`scripts/corpus/poetry-files.sh`, 2026-12-23): 133
+  `pyproject.toml` files with `[tool.poetry.dependencies]` from GitHub code
+  search, read as one directory: 1,870 declarations, 18 skipped (15 git,
+  path or URL dependencies, 2 with one constraint per environment, 1
+  invalid: `torch = "numpy"`), no errors; 195 admit known-vulnerable
+  versions that a higher lower bound excludes (every one with a verified
+  rewrite), 278 have no safe version in their range.
 - The same PyPI declarations, written unchanged as one `requirements.txt`
   per project and scanned with OSV-Scanner 2.8.1
   (`scripts/compare-osv-scanner`): OSV-Scanner flags 133 (project,
