@@ -7,7 +7,7 @@ export interface Sources {
   advisories: (ecosystem: Ecosystem, name: string) => Promise<OsvRecord[]>
 }
 
-export type Ecosystem = 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems'
+export type Ecosystem = 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet'
 
 export class SourceError extends Error {
   override name = 'SourceError'
@@ -132,6 +132,12 @@ export function rubygemsVersions (data: unknown): PublishedVersion[] {
   return out
 }
 
+/** NuGet's flat container index (api.nuget.org/v3-flatcontainer/ID/index.json): every version, unlisted ones too. */
+export function nugetVersions (data: unknown): PublishedVersion[] {
+  if (!isObject(data) || !Array.isArray(data.versions)) throw new SourceError('unexpected NuGet response')
+  return data.versions.filter((v): v is string => typeof v === 'string').map((version) => ({ version }))
+}
+
 /** The crates.io sparse index: one JSON object per line, with `vers` and `yanked`. */
 export function cratesVersions (text: string): PublishedVersion[] {
   const out: PublishedVersion[] = []
@@ -160,6 +166,7 @@ export interface OnlineOptions {
   cratesIndex?: string
   packagist?: string
   rubygems?: string
+  nuget?: string
 }
 
 export function onlineSources (options: OnlineOptions = {}): Sources {
@@ -170,6 +177,7 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
   const cratesIndex = options.cratesIndex ?? 'https://index.crates.io'
   const packagistRepo = options.packagist ?? 'https://repo.packagist.org'
   const rubygemsApi = options.rubygems ?? 'https://rubygems.org'
+  const nugetApi = options.nuget ?? 'https://api.nuget.org/v3-flatcontainer'
   const versionCache = new Map<string, Promise<PublishedVersion[]>>()
   const advisoryCache = new Map<string, Promise<OsvRecord[]>>()
   return {
@@ -177,7 +185,9 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
       const key = `${ecosystem}\0${name}`
       let p = versionCache.get(key)
       if (p === undefined) {
-        p = ecosystem === 'RubyGems'
+        p = ecosystem === 'NuGet'
+          ? getJson(fetchFn, `${nugetApi}/${encodeURIComponent(name.toLowerCase())}/index.json`, {}, null).then((d) => (d === null ? [] : nugetVersions(d)))
+          : ecosystem === 'RubyGems'
           ? getJson(fetchFn, `${rubygemsApi}/api/v1/versions/${encodeURIComponent(name)}.json`, {}, null).then((d) => (d === null ? [] : rubygemsVersions(d)))
           : ecosystem === 'Packagist'
           ? getJson(fetchFn, `${packagistRepo}/p2/${name.toLowerCase().split('/').map(encodeURIComponent).join('/')}.json`, {}, null).then((d) => (d === null ? [] : packagistVersions(d, name.toLowerCase())))

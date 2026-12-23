@@ -6,7 +6,7 @@ import { ecosystems } from './ecosystems.js'
 import { parseGemComparator } from './rubygems/requirement.js'
 
 export interface Declared {
-  ecosystem: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems'
+  ecosystem: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet'
   /** The registry name. */
   name: string
   /** The range in the ecosystem's syntax ("" for any version). */
@@ -539,13 +539,72 @@ export function readGemfile (content: string, file: string): ManifestEntries {
   return out
 }
 
+/** XML attribute values of one tag (single or double quotes). */
+function xmlAttributes (tag: string): Map<string, { value: string, start: number }> {
+  const out = new Map<string, { value: string, start: number }>()
+  for (const m of tag.matchAll(/([A-Za-z_][\w.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    const value = m[2] ?? m[3] as string
+    out.set(m[1] as string, { value, start: m.index + m[0].length - value.length - 1 })
+  }
+  return out
+}
+
+const xmlUnescape = (s: string): string => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
+
+/**
+ * MSBuild project files (*.csproj, *.fsproj, *.vbproj, Directory.Packages.props, *.props, *.targets):
+ * PackageReference and PackageVersion items with a Version (or VersionOverride) attribute or child element.
+ * Values with MSBuild properties ($(...)) are skipped. Comments are ignored.
+ */
+export function readMsbuild (content: string, file: string): ManifestEntries {
+  const out: ManifestEntries = { declared: [], skipped: [] }
+  const lineOf = lineIndex(content)
+  // Comments blanked out, keeping offsets.
+  const code = content.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '))
+  const item = /<(PackageReference|PackageVersion)\b([^>]*?)(\/>|>([\s\S]*?)<\/\1\s*>)/g
+  for (const m of code.matchAll(item)) {
+    const kind = m[1] as string
+    const attrs = xmlAttributes(m[2] as string)
+    const line = lineOf(m.index)
+    const name = attrs.get('Include')?.value ?? attrs.get('Update')?.value
+    const text = (m[0] as string).replace(/\s+/g, ' ')
+    if (name === undefined) continue
+    let version = attrs.get('VersionOverride') ?? attrs.get('Version')
+    let inChild = false
+    if (version === undefined && m[4] !== undefined) {
+      const child = /<(VersionOverride|Version)>([^<]*)<\/\1>/.exec(m[4] as string)
+      if (child !== null) { version = { value: child[2] as string, start: 0 }; inChild = true }
+    }
+    const skip = (reason: string): void => { out.skipped.push({ file, section: kind, line, text, reason }) }
+    if (version === undefined) { if (kind === 'PackageVersion' || attrs.has('Include')) skip('no version (central package management or a property elsewhere)'); continue }
+    const range = xmlUnescape(version.value).trim()
+    if (range.includes('$(')) { skip('an MSBuild property'); continue }
+    if (!ecosystems.NuGet.isValidRange(range)) { skip('not a NuGet version range'); continue }
+    const nameText = xmlUnescape(name)
+    const shown = `${kind} ${nameText} ${range}`
+    out.declared.push({
+      ecosystem: 'NuGet',
+      name: nameText.toLowerCase(),
+      range,
+      file,
+      section: kind,
+      line,
+      text: shown,
+      withRange: (r) => `${kind} ${nameText} ${r}`,
+      ...(inChild ? { note: 'the version is a child element' } : {})
+    })
+  }
+  return out
+}
+
 export function readManifest (content: string, file: string): ManifestEntries {
   const base = file.replace(/^.*[\\/]/, '')
   if (base === 'Cargo.toml') return readCargoToml(content, file)
   if (base === 'composer.json') return readComposerJson(content, file)
   if (base === 'Gemfile' || base === 'gems.rb' || base.endsWith('.gemspec')) return readGemfile(content, file)
+  if (/\.(cs|fs|vb)proj$|\.(props|targets)$/i.test(base)) return readMsbuild(content, file)
   if (base === 'package.json') return readPackageJson(content, file)
   if (base === 'pyproject.toml') return readPyproject(content, file)
   if (/\.(txt|in)$/.test(base)) return readRequirementsTxt(content, file)
-  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml, Cargo.toml, composer.json, Gemfile, *.gemspec or a requirements .txt/.in file)`)
+  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml, Cargo.toml, composer.json, Gemfile, *.gemspec, an MSBuild project file or a requirements .txt/.in file)`)
 }

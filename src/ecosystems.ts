@@ -3,6 +3,7 @@ import semver from 'semver'
 import { filterVersions, isPinned, namesPrerelease, parseSpecifiers, type Clause } from './pypi/specifier.js'
 import { compareParsed, compareVersions as comparePep440, isPrerelease, parseVersion } from './pypi/version.js'
 import { normalizeName as normalizePypiName } from './pypi/requirement.js'
+import { compareNuGet, isNuGetPrerelease, nugetAdmits, parseNuGetRange, parseNuGetVersion, type NuGetRange } from './nuget/version.js'
 import { gemRequirementPrerelease, gemSatisfiedBy, parseGemRequirement, type GemComparator } from './rubygems/requirement.js'
 import { compareGemVersions, gemSegments, isGemPrerelease, isValidGemVersion } from './rubygems/version.js'
 import { parseConstraints as parseComposer, parseStability, satisfiesNormalized, type ConstraintSet } from './composer/constraint.js'
@@ -28,7 +29,7 @@ export interface AuditContext {
 
 export interface Ecosystem {
   /** The OSV ecosystem name. */
-  osv: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems'
+  osv: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet'
   normalizeName: (name: string) => string
   isValid: (version: string) => boolean
   compare: (a: string, b: string) => number
@@ -544,4 +545,89 @@ export const rubygems: Ecosystem = {
   raiseFloor: gemRaiseFloor
 }
 
-export const ecosystems = { PyPI: pypi, npm, 'crates.io': cargo, Packagist: packagist, RubyGems: rubygems } as const
+// --- NuGet ---
+
+const nugetCompare = (a: string, b: string): number => {
+  const x = parseNuGetVersion(a)
+  const y = parseNuGetVersion(b)
+  if (x === null || y === null) throw new Error(`invalid NuGet version: ${JSON.stringify(x === null ? a : b)}`)
+  return compareNuGet(x, y)
+}
+
+function nugetAdmitted (range: string, published: PublishedVersion[]): string[] {
+  const r = parseNuGetRange(range)
+  if (r === null) throw new Error(`invalid NuGet version range ${JSON.stringify(range)}`)
+  return sortAscending(nuget, published.map((p) => p.version).filter((v) => {
+    const pv = parseNuGetVersion(v)
+    return pv !== null && nugetAdmits(r, pv)
+  }))
+}
+
+/** Versions around the bounds of the ranges and the floor (pre-releases included), and the published ones. */
+function nugetProbe (ranges: NuGetRange[], floor: string, published: PublishedVersion[]): string[] {
+  const out = new Set<string>(published.map((p) => p.version).filter((v) => parseNuGetVersion(v) !== null))
+  const bounds: string[] = [floor]
+  for (const r of ranges) for (const b of [r.min, r.max]) if (b !== null) bounds.push(b.parts.join('.') + (b.release.length > 0 ? '-' + b.release.join('.') : ''))
+  for (const b of bounds) {
+    out.add(b)
+    const parts = (parseNuGetVersion(b) as { parts: bigint[] }).parts
+    for (let i = 0; i < 4; i++) {
+      for (const d of [-1n, 1n]) {
+        const q = [...parts, 0n, 0n, 0n].slice(0, 4)
+        q[i] = (q[i] as bigint) + d
+        if ((q[i] as bigint) < 0n || (q[i] as bigint) > 2147483647n) continue
+        for (let j = i + 1; j < 4; j++) q[j] = 0n
+        out.add(q.join('.'))
+        out.add(q.join('.') + '-beta')
+      }
+    }
+  }
+  return [...out]
+}
+
+function nugetRaiseFloor (range: string, floor: string, published: PublishedVersion[]): string | null {
+  const original = parseNuGetRange(range)
+  const f = parseNuGetVersion(floor)
+  // Floating ranges resolve to the newest match, and pre-release floors would change which pre-releases count.
+  if (original === null || f === null || original.float !== null || isNuGetPrerelease(f)) return null
+  const text = range.trim()
+  const candidates: string[] = []
+  if (!text.startsWith('[') && !text.startsWith('(')) candidates.push(floor)
+  else {
+    const comma = text.indexOf(',')
+    if (comma > 0) candidates.push(`[${floor},${text.slice(comma + 1)}`)
+  }
+  for (const c of candidates) {
+    const r = parseNuGetRange(c)
+    if (r === null) continue
+    const ok = nugetProbe([original, r], floor, published).every((v) => {
+      const pv = parseNuGetVersion(v)
+      return pv === null || nugetAdmits(r, pv) === (nugetAdmits(original, pv) && compareNuGet(pv, f) >= 0)
+    })
+    if (!ok) continue
+    const expected = nugetAdmitted(range, published).filter((v) => nugetCompare(v, floor) >= 0)
+    if (sameList(nugetAdmitted(c, published), expected)) return c
+  }
+  return null
+}
+
+export const nuget: Ecosystem = {
+  osv: 'NuGet',
+  normalizeName: (name) => name.toLowerCase(),
+  isValid: (v) => parseNuGetVersion(v) !== null,
+  compare: nugetCompare,
+  same: (a, b) => parseNuGetVersion(a) !== null && parseNuGetVersion(b) !== null && nugetCompare(a, b) === 0,
+  isPrerelease: (v) => {
+    const p = parseNuGetVersion(v)
+    return p !== null && isNuGetPrerelease(p)
+  },
+  isValidRange: (range) => parseNuGetRange(range) !== null,
+  series: (v) => {
+    const p = parseNuGetVersion(v)
+    return p === null ? v : p.parts.slice(0, 2).join('.')
+  },
+  admitted: nugetAdmitted,
+  raiseFloor: nugetRaiseFloor
+}
+
+export const ecosystems = { PyPI: pypi, npm, 'crates.io': cargo, Packagist: packagist, RubyGems: rubygems, NuGet: nuget } as const

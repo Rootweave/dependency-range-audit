@@ -78,3 +78,9 @@ test('Gemfile: requirements and options, comments kept; another gem with the sam
   const r = await fix(content, 'Gemfile')
   assert.equal(r.content, 'gem "pkg", ">= 2.0.0", require: false # note\n# gem "pkg", ">= 1.0"\n')
 })
+
+test('MSBuild: the item, not a comment with the same text', async () => {
+  const content = '<Project>\n  <!-- <PackageReference Include="pkg" Version="1.0.0" /> -->\n  <PackageReference Include="pkg" Version="1.0.0" />\n</Project>\n'
+  const r = await fix(content, 'app.csproj')
+  assert.equal(r.content, '<Project>\n  <!-- <PackageReference Include="pkg" Version="1.0.0" /> -->\n  <PackageReference Include="pkg" Version="2.0.0" />\n</Project>\n')
+})

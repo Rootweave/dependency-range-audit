@@ -178,3 +178,21 @@ test('review 3, L7: a Packagist response without the package gives no versions',
   const { packagistVersions } = await import('../dist/index.js')
   assert.deepEqual(packagistVersions({ packages: { 'other/pkg': [{ version: '1.0.0' }] } }, 'v/p'), [])
 })
+
+test('MSBuild project files', async () => {
+  const { readMsbuild } = await import('../dist/index.js')
+  const { declared, skipped } = readMsbuild([
+    '<Project>',
+    '  <ItemGroup>',
+    '    <!-- <PackageReference Include="Old" Version="1.0" /> -->',
+    "    <PackageReference Include='A.B' Version='[1.0, 2.0)' />",
+    '    <PackageReference Include="C"><Version>3.0.0</Version></PackageReference>',
+    '    <PackageReference Include="D" Version="$(DVersion)" />',
+    '    <PackageVersion Include="E" Version="4.1.0" />',
+    '    <PackageReference Include="F" />',
+    '  </ItemGroup>',
+    '</Project>'
+  ].join('\n'), 'Directory.Packages.props')
+  assert.deepEqual(declared.map((d) => [d.section, d.name, d.range, d.line]), [['PackageReference', 'a.b', '[1.0, 2.0)', 4], ['PackageReference', 'c', '3.0.0', 5], ['PackageVersion', 'e', '4.1.0', 7]])
+  assert.deepEqual(skipped.map((s) => s.reason), ['an MSBuild property', 'no version (central package management or a property elsewhere)'])
+})

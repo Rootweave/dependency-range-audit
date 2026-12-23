@@ -5,6 +5,9 @@
 - Packagist: `composer.json` (require, require-dev), Composer constraints
   ported from composer/semver, Packagist metadata, rewrites and `--fix`;
   root-package stability (minimum-stability, @flags, named pre-releases).
+- NuGet: MSBuild project files and `Directory.Packages.props`, NuGet version
+  ranges (floating included) as NuGet.Versioning reads them, api.nuget.org
+  versions, rewrites and `--fix`.
 - RubyGems: `Gemfile` and `*.gemspec` (literal arguments), `Gem::Requirement`
   semantics, rubygems.org versions, rewrites (`"~> 2.0", ">= 2.2.26"`) and `--fix`.
 

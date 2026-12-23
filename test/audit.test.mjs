@@ -210,3 +210,16 @@ test('review 3: Composer root stability, branches in alternatives, flags and ali
   assert.deepEqual(declared.map((d) => [d.name, d.context]), [['c/d', { minimumStability: 'dev' }]])
   assert.equal(skipped.length, 1)
 })
+
+test('NuGet: lower bounds and bracket ranges; pre-releases only when a bound names one', async () => {
+  const { nuget } = await import('../dist/index.js')
+  const versions = pub('1.0.0', '1.2.0', '1.2.5', '1.3.0-beta', '1.3.0', '2.0.0')
+  const records = [record('A', 'NuGet', 'P', [{ introduced: '0' }, { fixed: '1.2.5' }])]
+  const floor = (range) => auditRange(nuget, 'p', range, versions, records)
+  assert.deepEqual(floor('1.0.0').admitted, ['1.0.0', '1.2.0', '1.2.5', '1.3.0', '2.0.0'])
+  assert.equal(floor('1.0.0').rewritten, '1.2.5')
+  assert.equal(floor('[1.0.0, 2.0.0)').rewritten, '[1.2.5, 2.0.0)')
+  assert.equal(floor('[1.0.0]').status, 'no-safe-version')
+  assert.equal(floor('1.*').rewritten, null, 'floating ranges are not rewritten')
+  assert.deepEqual(floor('[1.0.0-alpha, 2.0.0)').admitted, ['1.0.0', '1.2.0', '1.2.5', '1.3.0-beta', '1.3.0'])
+})

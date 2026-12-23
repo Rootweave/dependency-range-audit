@@ -34,6 +34,13 @@ function candidates (content: string, file: string, finding: Finding): Edit[] {
     for (const [from, to] of [[JSON.stringify(text), JSON.stringify(suggestion)], [`'${text}'`, `'${suggestion}'`]] as const) {
       for (const at of occurrences(content, from)) edits.push({ start: at, end: at + from.length, replacement: to })
     }
+  } else if (/\.(cs|fs|vb)proj$|\.(props|targets)$/i.test(base)) {
+    // The version attribute or element value; verification finds the one of this item.
+    const range = finding.declared.range
+    const next = finding.audit.rewritten as string
+    for (const [from, to] of [[`"${range}"`, `"${next}"`], [`'${range}'`, `'${next}'`], [`>${range}<`, `>${next}<`]] as const) {
+      for (const at of occurrences(content, from)) edits.push({ start: at, end: at + from.length, replacement: to })
+    }
   } else if (base === 'Cargo.toml') {
     // The version string (a basic or literal TOML string); verification finds the one of this dependency.
     const range = finding.declared.range

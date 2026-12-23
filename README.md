@@ -35,7 +35,8 @@ from the registry's published versions and the
 
 Supported: PyPI (`pyproject.toml`, pip requirements files), npm
 (`package.json`), crates.io (`Cargo.toml`) and, after 0.1.0, Packagist
-(`composer.json`) and RubyGems (`Gemfile`, `*.gemspec`).
+(`composer.json`), RubyGems (`Gemfile`, `*.gemspec`) and NuGet (`*.csproj`,
+`*.fsproj`, `*.vbproj`, `Directory.Packages.props`).
 
 ## What is verified
 
@@ -60,6 +61,10 @@ Supported: PyPI (`pyproject.toml`, pip requirements files), npm
 - RubyGems requirements and versions (`src/rubygems`): requirement parsing,
   `satisfied_by?`, `prerelease?` and version order agree with RubyGems 3.6.9
   (Ruby 3.4.13) on 15,000 random cases (`scripts/differential-gem`).
+- NuGet versions and ranges (`src/nuget`, floating versions included): range
+  parsing, `Satisfies`, version order and `FindBestMatch` (the version
+  NuGet picks) agree with NuGet.Versioning 7.0.1 (.NET 9) on 25,000 random
+  ranges (`scripts/differential-nuget`).
 - OSV evaluation: for every published version of 11 packages (Django,
   requests, Jinja2, PyYAML, urllib3, Pillow, lodash, minimist, axios,
   express, ws; 1,697 versions) and 8 crates (tokio, hyper, openssl, time,
@@ -69,7 +74,8 @@ Supported: PyPI (`pyproject.toml`, pip requirements files), npm
   packages (Guzzle, symfony/http-foundation, Twig, laravel/framework,
   league/commonmark, PHPUnit, Monolog; 3,743 versions), 53,919 of 53,919;
   for 7 gems (nokogiri, rack, devise, puma, actionpack, activerecord,
-  rails-html-sanitizer; 1,820 versions), 28,635 of 28,635
+  rails-html-sanitizer; 1,820 versions), 28,635 of 28,635; for 7 NuGet
+  packages (486 versions), 675 of 675
   (`scripts/compare-osv-api`, 2026-12-23).
 - A first run on real declarations (`scripts/corpus`, 2026-12-23): the
   `Requires-Dist` of the 300 most downloaded PyPI projects (2,436 ranges),
@@ -173,7 +179,10 @@ requirements.txt:3 [requirements] requests>=2.20
   Packagist (with the stabilities Composer accepts for the root package:
   composer.json's `minimum-stability`, `@beta`-style flags and the stability
   of a version a requirement names; stable releases otherwise), `Gem::Requirement#satisfied_by?` for
-  RubyGems (pre-releases only if a requirement names one, as Bundler does).
+  RubyGems (pre-releases only if a requirement names one, as Bundler does),
+  NuGet.Versioning's `Satisfies` for NuGet (pre-releases only if a bound
+  names one). NuGet installs the lowest admitted version, so for NuGet a
+  vulnerable lower bound is what gets installed; the report says so.
   Gemfile and gemspec declarations are read when their arguments are string
   literals on one line; others are listed as skipped.
 - The *smallest safe lower bound* is the smallest admitted version above
@@ -223,6 +232,9 @@ requirements.txt:3 [requirements] requests>=2.20
 - RubyGems: `Gemfile` and gemspec calls are read line by line when their
   arguments are string literals; other forms (variables, calls across
   lines, gems inside `source`/`git`/`path` blocks) are listed as skipped.
+- NuGet: versions come from the flat container index, which lists unlisted
+  versions too; floating ranges (`1.*`) get no rewrite; MSBuild properties
+  (`$(Version)`) are skipped.
 - Release series are the first two version numbers; projects whose
   maintained lines are organized differently get less useful series floors.
 - A rewritten Cargo requirement is checked on the published versions and on
