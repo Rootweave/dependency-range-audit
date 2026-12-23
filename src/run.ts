@@ -3,6 +3,7 @@ import { auditRange, type RangeAudit } from './audit.js'
 import { ecosystems, poetry } from './ecosystems.js'
 import type { Declared, Skipped } from './manifests.js'
 import type { Sources } from './sources.js'
+import type { OsvRecord } from './osv.js'
 
 export interface Finding {
   declared: Omit<Declared, 'withRange'>
@@ -16,6 +17,8 @@ export interface Finding {
 }
 
 export interface Report {
+  /** Manifests that could not be read or parsed. */
+  unreadable?: Array<{ file: string, error: string }>
   findings: Finding[]
   skipped: Skipped[]
   errors: Array<{ declared: Omit<Declared, 'withRange'>, error: string }>
@@ -36,6 +39,27 @@ async function mapLimit<T, R> (items: T[], limit: number, fn: (item: T) => Promi
 
 const plain = ({ withRange: _, ...rest }: Declared): Omit<Declared, 'withRange'> => rest
 
+/**
+ * The records without the ignored advisories: an id or alias names a vulnerability, and every record linked to it
+ * through aliases (in either direction) is left out, as the report groups them.
+ */
+function withoutIgnored (records: OsvRecord[], ignored: Set<string>): OsvRecord[] {
+  const names = (r: OsvRecord): string[] => [r.id, ...(Array.isArray(r.aliases) ? r.aliases : [])].filter((x): x is string => typeof x === 'string').map((x) => x.toUpperCase())
+  const dropped = new Set<string>(ignored)
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const r of records) {
+      const n = names(r)
+      if (n.some((x) => dropped.has(x)) && n.some((x) => !dropped.has(x))) {
+        for (const x of n) dropped.add(x)
+        changed = true
+      }
+    }
+  }
+  return records.filter((r) => !names(r).some((x) => dropped.has(x)))
+}
+
 export interface AuditOptions {
   concurrency?: number
   /** Advisory ids (or aliases such as CVE ids) to leave out. */
@@ -50,9 +74,7 @@ export async function auditDeclared (declared: Declared[], skipped: Skipped[], s
     const eco = d.flavor === 'poetry' ? poetry : ecosystems[d.ecosystem]
     try {
       const [published, allRecords] = await Promise.all([sources.versions(d.ecosystem, d.name), sources.advisories(d.ecosystem, d.name)])
-      const records = ignored.size === 0
-        ? allRecords
-        : allRecords.filter((r) => ![r.id, ...(Array.isArray(r.aliases) ? r.aliases : [])].some((id) => typeof id === 'string' && ignored.has(id.toUpperCase())))
+      const records = ignored.size === 0 ? allRecords : withoutIgnored(allRecords, ignored)
       const audit = auditRange(eco, d.name, d.range, published, records, d.context)
       const suggestion = audit.rewritten === null ? null : d.withRange(audit.rewritten)
       const seriesSuggestions = audit.seriesFloors.map((s) => (s.rewritten === null ? null : d.withRange(s.rewritten)))

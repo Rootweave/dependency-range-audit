@@ -51,7 +51,15 @@ export function toSarif (report: Report): object {
           ]
         }
       },
-      results
+      results,
+      // Manifests that could not be read are reported as failed tool executions.
+      invocations: [{
+        executionSuccessful: (report.unreadable ?? []).length === 0 && report.errors.length === 0,
+        toolExecutionNotifications: [
+          ...(report.unreadable ?? []).map((u) => ({ level: 'error', message: { text: `${u.file}: ${u.error}` } })),
+          ...report.errors.map((e) => ({ level: 'error', message: { text: `${e.declared.file}:${e.declared.line} ${e.declared.text}: ${e.error}` } }))
+        ]
+      }]
     }]
   }
 }

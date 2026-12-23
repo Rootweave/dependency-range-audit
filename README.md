@@ -159,9 +159,11 @@ npx @rootweave/dependency-range-audit .                                # the who
 npx @rootweave/dependency-range-audit --skip-dev --ignore CVE-2024-3651 .
 ```
 
-`--skip-dev` leaves out development sections (devDependencies, dev and test
-groups, require-dev, dev-packages, development dependencies of gemspecs,
-Cargo dev-dependencies), which the users of a library do not install.
+`--skip-dev` leaves out development sections (devDependencies, require-dev,
+dev-packages, Cargo dev-dependencies, development dependencies of gemspecs,
+and groups or extras named dev, development, test, testing, docs, lint,
+typing and the like, Gemfile groups included), which the users of a library
+do not install. A section is recognized by its name only.
 `--ignore` leaves out an advisory you have assessed, by its id or any of its
 aliases (repeatable, or comma-separated).
 

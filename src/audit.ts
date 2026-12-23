@@ -132,6 +132,37 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
   }
   if (admitted.length === 0) return { ...result, status: 'no-versions' }
   if (vulnerable.length === 0) return result
+  // Each alternative raised to its own floor (for range syntaxes with alternatives).
+  const perAlternativeOf = (rewritten: string | null): string | null => {
+    const alts = eco.alternatives?.(range) ?? []
+    if (alts.length < 2) return null
+    const kept: string[] = []
+    for (const alt of alts) {
+      let altAdmitted: string[]
+      try { altAdmitted = eco.admitted(alt, published, context) } catch { return null }
+      const bad = altAdmitted.filter((v) => advisoriesOf(v).length > 0)
+      // Alternatives without a vulnerable (or without any published) version are kept as written.
+      if (bad.length === 0) { kept.push(alt); continue }
+      const newestBad = bad[bad.length - 1] as string
+      const altFloor = altAdmitted.find((v) => eco.compare(v, newestBad) > 0)
+      if (altFloor === undefined) continue
+      const r = eco.raiseFloor(alt, altFloor, published, context)
+      if (r === null) return null
+      kept.push(r)
+    }
+    if (kept.length < 2) return null
+    const candidate = kept.join(' || ')
+    if (candidate === range || candidate === rewritten) return null
+    try {
+      // Safe, and within the original range.
+      const got = eco.admitted(candidate, published, context)
+      const original = new Set(admitted)
+      if (got.length === 0 || !got.every((v) => original.has(v) && advisoriesOf(v).length === 0)) return null
+    } catch {
+      return null
+    }
+    return candidate
+  }
   const newest = (vulnerable[vulnerable.length - 1] as VulnerableVersion).version
   const above = admitted.filter((v) => eco.compare(v, newest) > 0)
   if (above.length === 0) {
@@ -140,7 +171,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
       .map((p) => p.version)
       .sort(eco.compare)
       .find((v) => advisoriesOf(v).length === 0)
-    return { ...result, status: 'no-safe-version', nextSafeOutside: outside ?? null, requiresPython: requiresPythonOf(outside), unevaluated: [...unevaluated].sort() }
+    return { ...result, status: 'no-safe-version', perAlternative: perAlternativeOf(null), nextSafeOutside: outside ?? null, requiresPython: requiresPythonOf(outside), unevaluated: [...unevaluated].sort() }
   }
   const floor = above[0] as string
   // Per release series below the floor's: the smallest admitted version above the series' newest vulnerable one.
@@ -171,39 +202,14 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
       stillVulnerable
     })
   }
-  // Each alternative raised to its own floor.
-  let perAlternative: string | null = null
-  const alts = eco.alternatives?.(range) ?? []
-  if (alts.length > 1) {
-    const kept: string[] = []
-    let possible = true
-    for (const alt of alts) {
-      let altAdmitted: string[]
-      try { altAdmitted = eco.admitted(alt, published, context) } catch { possible = false; break }
-      const bad = altAdmitted.filter((v) => isVulnerable.has(v) || advisoriesOf(v).length > 0)
-      if (bad.length === 0) { if (altAdmitted.length > 0) kept.push(alt); continue }
-      const newestBad = bad[bad.length - 1] as string
-      const altFloor = altAdmitted.find((v) => eco.compare(v, newestBad) > 0)
-      if (altFloor === undefined) continue
-      const r = eco.raiseFloor(alt, altFloor, published, context)
-      if (r === null) { possible = false; break }
-      kept.push(r)
-    }
-    if (possible && kept.length > 1) {
-      const candidate = kept.join(' || ')
-      try {
-        const got = eco.admitted(candidate, published, context)
-        if (candidate !== range && got.every((v) => advisoriesOf(v).length === 0)) perAlternative = candidate
-      } catch {}
-    }
-  }
+  const rewritten = eco.raiseFloor(range, floor, published, context)
   return {
     ...result,
-    perAlternative,
+    perAlternative: perAlternativeOf(rewritten),
     seriesFloors,
     status: 'raise-floor',
     safeFloor: floor,
-    rewritten: eco.raiseFloor(range, floor, published, context),
+    rewritten,
     requiresPython: requiresPythonOf(floor),
     unevaluated: [...unevaluated].sort()
   }

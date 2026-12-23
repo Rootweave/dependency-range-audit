@@ -290,3 +290,29 @@ test('alternatives raised on their own: "^7.0.0 || ^8.0.0" -> "^7.3.8 || ^8.3.7"
   const b = auditRange(npm, 'vite', '^6.0.0 || ^7.0.0 || ^8.0.0', [...versions, ...pub('6.0.0')], [{ id: 'B', affected: [{ package: { ecosystem: 'npm', name: 'vite' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '7.3.8' }, { introduced: '8.0.0' }, { fixed: '8.3.7' }] }] }] }])
   assert.equal(b.perAlternative, '^7.3.8 || ^8.3.7', 'an alternative without a safe version is dropped')
 })
+
+test('review 7: per-alternative suggestions stay within the original, differ from the main one, keep unpublished alternatives', () => {
+  const rec = (events) => [{ id: 'A', affected: [{ package: { ecosystem: 'npm', name: 'p' }, ranges: [{ type: 'SEMVER', events }] }] }]
+  const a = auditRange(npm, 'p', '* || 1.0.0-beta.1', pub('1.0.0-beta.1', '1.0.0', '1.0.1'), rec([{ introduced: '0' }, { fixed: '1.0.1' }]))
+  assert.ok(a.perAlternative === null || !npm.admitted(a.perAlternative, pub('1.0.0-beta.1')).includes('1.0.0-beta.1'))
+  const b = auditRange(npm, 'p', '^1.0.0 || ^4.0.0', pub('1.0.0', '1.0.1'), rec([{ introduced: '0' }, { fixed: '1.0.1' }]))
+  assert.equal(b.rewritten, '^1.0.1 || ^4.0.0')
+  assert.equal(b.perAlternative, null)
+  const c = auditRange(npm, 'p', '~1.0.0 || ~2.0.0 || 3.0.0', pub('1.0.0', '1.0.1', '2.0.0', '2.0.1', '3.0.0'),
+    rec([{ introduced: '0' }, { fixed: '1.0.1' }, { introduced: '2.0.0' }, { fixed: '2.0.1' }, { introduced: '3.0.0' }]))
+  assert.equal(c.status, 'no-safe-version')
+  assert.equal(c.perAlternative, '~1.0.1 || ~2.0.1')
+  const d = auditRange(npm, 'p', '^1.0.0 || ^2.0.0', pub('1.0.0', '2.0.0', '2.0.1'), rec([{ introduced: '0' }, { fixed: '2.0.1' }]))
+  assert.equal(d.rewritten, '^2.0.1')
+  assert.equal(d.perAlternative, null, 'not repeated when it equals the main suggestion')
+})
+
+test('review 7: --ignore drops a whole alias group', async () => {
+  const { auditDeclared } = await import('../dist/index.js')
+  const records = [{ id: 'GHSA-1', aliases: ['CVE-1'], affected: [{ package: { ecosystem: 'PyPI', name: 'p' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }] }] }] },
+    { id: 'PYSEC-1', aliases: ['CVE-1'], affected: [{ package: { ecosystem: 'PyPI', name: 'p' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }] }] }] }]
+  const src = { versions: async () => pub('1.0'), advisories: async () => records }
+  const d = { ecosystem: 'PyPI', name: 'p', range: '', file: 'r.txt', section: 'requirements', line: 1, text: 'p', withRange: (r) => `p${r}` }
+  const report = await auditDeclared([d], [], src, { ignore: ['GHSA-1'] })
+  assert.deepEqual(report.findings[0].audit.vulnerable, [])
+})

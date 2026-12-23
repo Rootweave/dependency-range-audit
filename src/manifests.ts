@@ -550,6 +550,7 @@ export function readGemfile (content: string, file: string): ManifestEntries {
   const sourceKeys = [...SOURCE_KEYS]
   // Blocks: a stack of the first word of each `... do` line (and if/unless/case/begin/def/class/module/while).
   const blocks: string[] = []
+  const groupNames: string[][] = []
   let inComment = false
   let heredoc: string | null = null
   const lines = content.split(/\r?\n/)
@@ -567,10 +568,16 @@ export function readGemfile (content: string, file: string): ManifestEntries {
     const custom = /^\s*git_source\s*\(?\s*:(\w+)/.exec(bare)
     if (custom !== null) sourceKeys.push(custom[1] as string)
     const trimmed = bare.trim()
-    if (/^end\b/.test(trimmed)) { blocks.pop(); continue }
+    if (/^end\b/.test(trimmed)) { blocks.pop(); groupNames.pop(); continue }
     const opens = /\bdo\s*(\|[^|]*\|)?\s*$/.test(trimmed) || /^(if|unless|case|begin|def|class|module|while|until)\b/.test(trimmed)
     const call = GEM_CALL.exec(code)
-    if (opens && call === null) { blocks.push(/^(\w+)/.exec(trimmed)?.[1] ?? ''); continue }
+    if (opens && call === null) {
+      const word = /^(\w+)/.exec(trimmed)?.[1] ?? ''
+      blocks.push(word)
+      // group :development, :test do
+      groupNames.push(word === 'group' ? [...trimmed.matchAll(/:(\w+)|["'](\w+)["']/g)].map((g) => g[1] ?? g[2] as string) : [])
+      continue
+    }
     if (call === null) {
       if (/(^|[;{]|\bdo\b)\s*gem\s*\(?\s*["']/.test(bare)) {
         out.skipped.push({ file, section: 'gems', line, text: code.trim(), reason: 'several statements on one line' })
@@ -579,7 +586,11 @@ export function readGemfile (content: string, file: string): ManifestEntries {
     }
     const method = call[2] as string
     if (gemspec === (method === 'gem')) continue
-    const section = method === 'gem' ? 'gems' : method.replace(/^\w+\./, '')
+    // A gem's groups: those of enclosing group blocks and a group:/groups: option.
+    const groups = groupNames.flat()
+    const option = /\bgroups?\s*:\s*(\[[^\]]*\]|:\w+|["']\w+["'])|:groups?\s*=>\s*(\[[^\]]*\]|:\w+|["']\w+["'])/.exec(code)
+    if (option !== null) groups.push(...[...(option[1] ?? option[2] as string).matchAll(/:?["']?(\w+)["']?/g)].map((g) => g[1] as string))
+    const section = method === 'gem' ? (groups.length > 0 ? `gems (group ${[...new Set(groups)].join(', ')})` : 'gems') : method.replace(/^\w+\./, '')
     const text = code.trim()
     const skip = (reason: string): void => { out.skipped.push({ file, section, line, text, reason }) }
     if (blocks.some((b) => sourceKeys.includes(b))) { skip('not from rubygems.org (inside a source, git or path block)'); continue }

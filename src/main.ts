@@ -12,7 +12,9 @@ const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [--skip-
 Audits the version ranges declared in package.json, pyproject.toml, pip
 requirements files, Cargo.toml, composer.json, Gemfile, *.gemspec and MSBuild
 project files (*.csproj, Directory.Packages.props) against OSV advisories. A DIRECTORY stands for the manifests in its tree (without
-node_modules, virtual environments, vendor, target and hidden directories).
+node_modules, virtual environments, site-packages, vendor, target, build,
+dist, bin, obj and hidden directories). Use -- before a manifest whose name
+starts with "-".
 Without arguments, uses the manifests in the current directory.
 Exit status: 0 if no range admits a known-vulnerable version, 1 if one does,
 2 on errors. --fix writes the suggested ranges into the manifests: only
@@ -62,11 +64,14 @@ function printText (report: Report, out: (line: string) => void): void {
   }
   for (const e of report.errors) console.log(`${e.declared.file}:${e.declared.line} ${e.declared.text}\n  error: ${e.error}`)
   const bad = report.findings.filter((f) => f.audit.vulnerable.length > 0).length
-  console.log(`\n${report.findings.length} ranges audited, ${bad} admit known-vulnerable versions, ${report.skipped.length} declarations skipped, ${report.errors.length} errors.`)
+  const unreadable = report.unreadable ?? []
+  for (const u of unreadable) console.log(`${u.file}\n  error: ${u.error}`)
+  console.log(`\n${report.findings.length} ranges audited, ${bad} admit known-vulnerable versions, ${report.skipped.length} declarations skipped, ${report.errors.length + unreadable.length} errors.`)
 }
 
 const MANIFEST = /^(package\.json|pyproject\.toml|Cargo\.toml|composer\.json|Gemfile|gems\.rb|Directory\.Packages\.props|Pipfile|requirements[\w.-]*\.(txt|in)|.+\.(csproj|fsproj|vbproj|gemspec))$/i
 // Directories of installed or built dependencies, virtual environments and version control.
+// (Listed in the usage text; keep both in step.)
 const SKIP = new Set(['node_modules', 'bower_components', '.git', '.hg', '.svn', '.venv', 'venv', '.tox', '.nox', '__pycache__',
   'site-packages', 'vendor', 'target', 'dist', 'build', 'bin', 'obj', '.next', '.cache', '.gradle', '.idea', '.vscode'])
 
@@ -110,19 +115,23 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   let sarif = false
   let fix = false
   const files: string[] = []
+  let optionsEnded = false
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string
-    if (arg === '--json') json = true
+    if (optionsEnded) files.push(arg)
+    else if (arg === '--') optionsEnded = true
+    else if (arg === '--json') json = true
     else if (arg === '--sarif') sarif = true
     else if (arg === '--skip-dev') skipDev = true
     else if (arg === '--ignore' || arg.startsWith('--ignore=')) {
       const value = arg === '--ignore' ? argv[++i] : arg.slice('--ignore='.length)
-      if (value === undefined || value === '') { console.error(`--ignore needs an advisory id\n${USAGE}`); return 2 }
-      ignore.push(...value.split(','))
+      if (value === undefined || value.trim() === '' || value.startsWith('-')) { console.error(`--ignore needs an advisory id\n${USAGE}`); return 2 }
+      ignore.push(...value.split(',').map((id) => id.trim()).filter((id) => id !== ''))
     }
     else if (arg === '--fix') fix = true
     else if (arg === '-h' || arg === '--help') { console.log(USAGE); return 0 } else if (arg.startsWith('-')) { console.error(`unknown option ${arg}\n${USAGE}`); return 2 } else files.push(arg)
   }
+  const named = files.length > 0
   // A directory argument stands for the manifests in its tree.
   for (let i = 0; i < files.length; i++) {
     const f = files[i] as string
@@ -136,7 +145,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
       if (found.length === 0) console.error(`${f}: no manifest found`)
     }
   }
-  if (files.length === 0 && argv.some((a) => !a.startsWith('-'))) return 2
+  if (files.length === 0 && named) return 2
   if (files.length === 0) {
     for (const f of ['package.json', 'pyproject.toml', 'requirements.txt', 'Pipfile', 'Cargo.toml', 'composer.json', 'Gemfile', 'Directory.Packages.props']) if (existsSync(at(f))) files.push(f)
     for (const f of readdirSync(cwd)) if (/\.(cs|fs|vb)proj$|\.gemspec$/i.test(f)) files.push(f)
@@ -148,6 +157,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   // The same file given twice (or a directory and a file in it) is read once.
   const seen = new Set<string>()
   let unreadable = 0
+  const unreadableFiles: Array<{ file: string, error: string }> = []
   for (const file of files) {
     if (seen.has(at(file))) continue
     seen.add(at(file))
@@ -161,12 +171,15 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
       // An unreadable manifest is reported, and the others are still audited (exit status 2).
       console.error(`${file}: ${(error as Error).message}`)
       unreadable++
+      unreadableFiles.push({ file, error: (error as Error).message.split('\n')[0] as string })
     }
   }
   // Development sections: what only the project's own developers install.
-  const isDev = (section: string): boolean => /(^|[.\s_-])(dev|devDependencies|require-dev|dev-packages|dev-dependencies|dev_dependencies|add_development_dependency|test|tests|docs|lint)([.\s_-]|$)/i.test(section) || /^(devDependencies|require-dev|dev-packages|dev-dependencies|dev_dependencies|add_development_dependency)$/.test(section)
+  const DEV_WORDS = 'dev|develop|development|devDependencies|require-dev|dev-packages|dev-dependencies|dev_dependencies|add_development_dependency|test|tests|testing|doc|docs|documentation|lint|linting|typing|types|style|check|ci'
+  const isDev = (section: string): boolean => new RegExp(`(^|[.\\s_:,()-])(${DEV_WORDS})([.\\s_:,()-]|$)`, 'i').test(section)
   const audited = skipDev ? declared.filter((d) => !isDev(d.section)) : declared
-  const report = await auditDeclared(audited, skipped, options.sources ?? onlineSources(), { ignore })
+  const report = await auditDeclared(audited, skipDev ? skipped.filter((d) => !isDev(d.section)) : skipped, options.sources ?? onlineSources(), { ignore })
+  report.unreadable = unreadableFiles
   if (sarif) console.log(JSON.stringify(toSarif(report), null, 2))
   else if (json) console.log(JSON.stringify(report, null, 2))
   else printText(report, console.log)

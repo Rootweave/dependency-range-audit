@@ -90,3 +90,25 @@ test('--ignore (ids and aliases) and --skip-dev', async () => {
   assert.match(dev.out, /1 ranges audited/)
   assert.equal((await go(['--ignore'])).code, 2)
 })
+
+test('review 7: --ignore without manifests, --ignore lists, --, dev groups in Gemfiles, unreadable manifests in the summary', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'dra-r7-'))
+  writeFileSync(join(cwd, 'requirements.txt'), 'pkg>=1.0\n')
+  writeFileSync(join(cwd, 'Gemfile'), 'gem "a", ">= 1.0"\ngroup :development, :test do\n  gem "b", ">= 1.0"\nend\ngem "c", ">= 1.0", group: :test\n')
+  writeFileSync(join(cwd, '-odd.txt'), 'pkg>=2.0\n')
+  const go = async (argv) => {
+    const out = []
+    const code = await runCli(argv, { sources, cwd, out: (l) => out.push(l), err: () => {} })
+    return { code, out: out.join('\n') }
+  }
+  assert.equal((await go(['--ignore', 'GHSA-pkg'])).code, 1, 'the manifests of the directory are still audited (Gemfile)')
+  assert.equal((await go(['--ignore', 'GHSA-pkg, GHSA-a, GHSA-b, GHSA-c'])).code, 0)
+  assert.equal((await go(['--ignore', '--json'])).code, 2)
+  assert.equal((await go(['--', '-odd.txt'])).code, 0)
+  const dev = await go(['--skip-dev', 'Gemfile'])
+  assert.match(dev.out, /1 ranges audited/)
+  writeFileSync(join(cwd, 'pyproject.toml'), 'broken [')
+  const broken = await go(['requirements.txt', 'pyproject.toml'])
+  assert.equal(broken.code, 2)
+  assert.match(broken.out, /pyproject\.toml\n {2}error: Invalid TOML document[^\n]*\n\n1 ranges audited, 1 admit known-vulnerable versions, 0 declarations skipped, 1 errors\./)
+})
