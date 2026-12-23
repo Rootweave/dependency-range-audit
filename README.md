@@ -140,6 +140,13 @@ published crate depends on), with a note.
 Exit status: 0 if no declared range admits a known-vulnerable version, 1 if
 one does, 2 for an unreadable manifest or a registry or OSV error.
 
+In a CI job, pin the version you have reviewed, and decide whether a finding
+should fail the job (exit status 1) or only be reported:
+
+```yaml
+- run: npx --yes @rootweave/dependency-range-audit@0.1.0 --json > range-audit.json || [ $? -eq 1 ]
+```
+
 The tool sends package names (not versions or file contents) to the
 registries (pypi.org, registry.npmjs.org, index.crates.io) and to the OSV
 API (api.osv.dev); it needs network access.
