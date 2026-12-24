@@ -1,4 +1,4 @@
-// Random requirements and versions, evaluated by src/hex and by Elixir's Version (oracle.exs, allow_pre: false).
+// Random requirements and versions, evaluated by src/hex and by Elixir's Version (oracle.exs, allow_pre: true).
 // Usage: node check.mjs ELIXIR COUNT SEED   (ELIXIR: the elixir executable, with erl on PATH)
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -16,7 +16,7 @@ function version (parts = 3) {
   return v
 }
 function clause () {
-  const op = pick(['', '==', '!=', '>', '>=', '<', '<=', '~>', '~> ', '>= '])
+  const op = pick(['', '==', '!=', '>', '>=', '<', '<=', '~>', '~> ', '>= ', '!'])
   return op + version(op.startsWith('~>') ? pick([2, 3]) : pick([3, 3, 3, 2]))
 }
 const cases = []
@@ -26,6 +26,7 @@ for (let i = 0; i < count; i++) {
   for (let k = 1; k < n; k++) req += pick([' and ', ' or ', ' and ']) + clause()
   if (rand() < 0.03) req = pick(['', 'and', '~> 1.0 or', '~> 1'])
   const versions = Array.from({ length: 6 }, () => version())
+  if (rand() < 0.1) req = req.replace(/ /g, pick(['\t', '\u00a0', '  ']))
   for (const m of req.matchAll(/\d+\.\d+(\.\d+)?(-[0-9A-Za-z.-]+)?/g)) {
     const base = m[0].replace(/-.*/, '')
     const full = m[1] === undefined ? `${base}.0` : base

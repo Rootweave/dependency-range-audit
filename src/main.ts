@@ -15,7 +15,7 @@ Audits the version ranges declared in package.json, pyproject.toml, pip
 requirements files, Pipfile, go.mod, mix.exs, Cargo.toml, composer.json, Gemfile, *.gemspec and MSBuild
 project files (*.csproj, Directory.Packages.props) against OSV advisories. A DIRECTORY stands for the manifests in its tree (without
 node_modules, virtual environments, site-packages, vendor, target, build,
-dist, bin, obj, testdata and hidden directories). Use -- before a manifest whose name
+dist, bin, obj, testdata, Mix's deps and _build, and hidden directories). Use -- before a manifest whose name
 starts with "-".
 Without arguments, uses the manifests in the current directory. A
 PACKAGE-URL (pkg:pypi/django@5.0, pkg:npm/express, pkg:cargo/tokio@1.40.0,
@@ -95,7 +95,7 @@ function printText (report: Report, out: (line: string) => void): void {
 const MANIFEST = /^(package\.json|pyproject\.toml|go\.mod|mix\.exs|Cargo\.toml|composer\.json|Gemfile|gems\.rb|Directory\.Packages\.props|Pipfile|requirements[\w.-]*\.(txt|in)|.+\.(csproj|fsproj|vbproj|gemspec))$/i
 // Directories of installed or built dependencies, virtual environments and version control.
 // (Listed in the usage text; keep both in step.)
-const SKIP = new Set(['testdata', 'node_modules', 'bower_components', '.git', '.hg', '.svn', '.venv', 'venv', '.tox', '.nox', '__pycache__',
+const SKIP = new Set(['testdata', 'deps', '_build', 'node_modules', 'bower_components', '.git', '.hg', '.svn', '.venv', 'venv', '.tox', '.nox', '__pycache__',
   'site-packages', 'vendor', 'target', 'dist', 'build', 'bin', 'obj', '.next', '.cache', '.gradle', '.idea', '.vscode'])
 
 /** The manifests in a directory tree (not following symbolic links), as paths that start with `dir`. */

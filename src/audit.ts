@@ -165,7 +165,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
       kept.push(r)
     }
     if (kept.length < 2) return null
-    const candidate = kept.join(' || ')
+    const candidate = kept.join(eco.alternativeSeparator ?? ' || ')
     if (candidate === range || candidate === rewritten) return null
     try {
       // Safe, and within the original range.

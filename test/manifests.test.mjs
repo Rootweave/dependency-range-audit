@@ -322,3 +322,20 @@ test('mix.exs', async () => {
   assert.equal(declared[1].withRange('~> 1.4 and >= 1.4.1'), '{:earmark, "~> 1.4 and >= 1.4.1", only: :dev}')
   assert.equal(skipped.length, 2)
 })
+
+test('review 11: mix.exs multi-line tuples, heredocs, attributes, repo: "hexpm", hex: "name"', async () => {
+  const { readMixExs } = await import('../dist/index.js')
+  const { declared, skipped } = readMixExs([
+    '@moduledoc """', '  {:not_a_dep, "~> 1.0"}', '"""',
+    'defp deps do', '  [',
+    '    {:phoenix,', '     "~> 1.6.0",', '     override: true},',
+    '    {:a, @a_version},',
+    '    {:b, "~> 1.0", repo: "hexpm"},',
+    '    {:c, "~> 2.0", hex: "real_c"}',
+    '  ]', 'end'
+  ].join('\n'), 'mix.exs')
+  assert.deepEqual(declared.map((d) => [d.name, d.range, d.line, d.note]), [
+    ['phoenix', '~> 1.6.0', 6, 'written over several lines (--fix leaves it to you)'], ['b', '~> 1.0', 10, undefined], ['real_c', '~> 2.0', 11, undefined]
+  ])
+  assert.deepEqual(skipped.map((s) => s.reason), ['the requirement is not a plain string (a module attribute, interpolation or sigil)'])
+})

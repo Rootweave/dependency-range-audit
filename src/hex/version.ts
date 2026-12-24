@@ -1,6 +1,7 @@
 // Hex (Elixir) versions and requirements, as Elixir's Version module reads them: strict SemVer versions, requirements
 // of "op version" clauses joined with "and" and "or" ("~> 1.2", ">= 1.0.0 and < 2.0.0"), where "~>" also takes
-// MAJOR.MINOR. Hex resolves with allow_pre: false: ~>, > and >= match a pre-release only if their version is one.
+// MAJOR.MINOR. Hex 2's resolver (hex_solver) checks requirements as plain ranges, pre-releases included (it only
+// prefers stable releases), which is Version.match? with its default allow_pre: true.
 
 export interface HexVersion { major: bigint, minor: bigint, patch: bigint, pre: string[] }
 
@@ -60,11 +61,13 @@ export interface HexClause { op: Op, version: HexVersion, partial: boolean }
 /** A disjunction of conjunctions. */
 export type HexRequirement = HexClause[][]
 
-const OPS: Op[] = ['~>', '==', '!=', '>=', '<=', '>', '<']
+const OPS: Array<Op | '!'> = ['~>', '==', '!=', '>=', '<=', '>', '<', '!']
 
 /** Version.parse_requirement. */
 export function parseHexRequirement (text: string): HexRequirement | null {
-  const tokens = text.trim().split(/\s+/).filter((t) => t !== '')
+  // Elixir's lexer separates tokens with spaces only.
+  if (/[^\x21-\x7e ]/.test(text)) return null
+  const tokens = text.trim().split(/ +/).filter((t) => t !== '')
   if (tokens.length === 0) return null
   const out: HexRequirement = [[]]
   let expectClause = true
@@ -79,7 +82,8 @@ export function parseHexRequirement (text: string): HexRequirement | null {
     let versionText = t
     const found = OPS.find((o) => t.startsWith(o))
     if (found !== undefined) {
-      op = found
+      // "!" is Elixir's deprecated spelling of "!=".
+      op = found === '!' ? '!=' : found
       versionText = t.slice(found.length)
       if (versionText === '') {
         versionText = tokens[++i] ?? ''
@@ -96,10 +100,10 @@ export function parseHexRequirement (text: string): HexRequirement | null {
 }
 
 /** Version.Requirement's match_op? with allow_pre: false. */
-function clauseMatches (c: HexClause, v: HexVersion): boolean {
+function clauseMatches (c: HexClause, v: HexVersion, allowPre: boolean): boolean {
   const x = compareHex(v, c.version)
-  // For ~>, > and >=, a pre-release matches only if the clause's own version is a pre-release.
-  const preOk = c.version.pre.length > 0 || v.pre.length === 0
+  // With allow_pre: false, ~>, > and >= match a pre-release only if the clause's own version is a pre-release.
+  const preOk = allowPre || c.version.pre.length > 0 || v.pre.length === 0
   switch (c.op) {
     case '==': return x === 0
     case '!=': return x !== 0
@@ -117,9 +121,9 @@ function clauseMatches (c: HexClause, v: HexVersion): boolean {
   }
 }
 
-/** Version.match?(version, requirement, allow_pre: false), which is how Hex resolves. */
-export function hexMatches (req: HexRequirement, version: string): boolean {
+/** Version.match?(version, requirement, allow_pre: allowPre); Hex's resolver matches with allow_pre: true. */
+export function hexMatches (req: HexRequirement, version: string, allowPre = true): boolean {
   const v = parseHexVersion(version)
   if (v === null) return false
-  return req.some((and) => and.every((c) => clauseMatches(c, v)))
+  return req.some((and) => and.every((c) => clauseMatches(c, v, allowPre)))
 }

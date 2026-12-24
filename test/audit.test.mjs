@@ -388,11 +388,21 @@ test('Hex: Elixir requirements, rewrites in Elixir syntax', async () => {
   const versions = pub('1.4.0', '1.6.0', '1.6.18', '1.6.19', '1.7.0', '2.0.0', '1.7.0-rc.1')
   const records = [{ id: 'A', affected: [{ package: { ecosystem: 'Hex', name: 'p' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.6.19' }] }] }] }]
   const floor = (range) => auditRange(hex, 'p', range, versions, records)
-  assert.deepEqual(floor('~> 1.4').admitted, ['1.4.0', '1.6.0', '1.6.18', '1.6.19', '1.7.0'])
+  // Hex's resolver admits pre-releases (it only prefers stable releases).
+  assert.deepEqual(floor('~> 1.4').admitted, ['1.4.0', '1.6.0', '1.6.18', '1.6.19', '1.7.0-rc.1', '1.7.0'])
   assert.equal(floor('~> 1.6.0').rewritten, '~> 1.6.0 and >= 1.6.19')
   assert.equal(floor('~> 1.4').rewritten, '~> 1.4 and >= 1.6.19')
   assert.equal(floor('>= 1.0.0').rewritten, '>= 1.6.19')
   assert.equal(floor('~> 1.4 or ~> 2.0').rewritten, '~> 1.4 and >= 1.6.19 or ~> 2.0')
   const minor = [{ id: 'B', affected: [{ package: { ecosystem: 'Hex', name: 'p' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.7.0' }] }] }] }]
   assert.equal(auditRange(hex, 'p', '~> 1.4', versions, minor).rewritten, '~> 1.7')
+})
+
+test('review 11: Hex pre-releases are candidates; per-alternative suggestions joined with "or"', async () => {
+  const { hex } = await import('../dist/index.js')
+  const rec = (events) => [{ id: 'A', affected: [{ package: { ecosystem: 'Hex', name: 'p' }, ranges: [{ type: 'SEMVER', events }] }] }]
+  assert.equal(auditRange(hex, 'p', '~> 1.0', pub('1.0.0', '1.2.0-rc.1'), rec([{ introduced: '1.2.0-rc.1' }, { fixed: '1.2.0' }])).status, 'no-safe-version')
+  assert.deepEqual(auditRange(hex, 'p', '>= 0.0.0', pub('1.0.0-rc.1'), []).admitted, ['1.0.0-rc.1'])
+  const a = auditRange(hex, 'p', '~> 1.0 or ~> 2.0', pub('1.0.0', '1.0.1', '2.0.0', '2.0.1'), rec([{ introduced: '0' }, { fixed: '1.0.1' }, { introduced: '2.0.0' }, { fixed: '2.0.1' }]))
+  assert.equal(a.perAlternative, '~> 1.0 and >= 1.0.1 or ~> 2.0 and >= 2.0.1')
 })

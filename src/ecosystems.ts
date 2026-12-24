@@ -63,6 +63,8 @@ export interface Ecosystem {
   platform?: Platform
   /** For range syntaxes with alternatives ("||"): split a range into them. */
   alternatives?: (range: string) => string[]
+  /** How alternatives are joined (" || " unless given). */
+  alternativeSeparator?: string
 }
 
 const splitBars = (range: string): string[] => range.split(/\|\|?/).map((a) => a.trim())
@@ -828,6 +830,12 @@ function hexRaiseFloor (range: string, floor: string, published: PublishedVersio
   const original = hexRequirement(range)
   // Versions to check on: the published ones and some around every number in the requirement and the floor.
   const probe = new Set(published.map((p) => p.version).filter(isValidHexVersion))
+  // The requirement's own versions as written (pre-releases included), and their -0 neighbours.
+  for (const m of `${range} ${floor}`.matchAll(/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/g)) {
+    probe.add(m[0])
+    probe.add(`${m[0].replace(/-.*$/, '')}-0`)
+    if (m[0].includes('-')) probe.add(`${m[0]}.0`)
+  }
   for (const m of `${range} ${floor}`.matchAll(/(\d+)\.(\d+)(?:\.(\d+))?/g)) {
     const [M, mi, p] = [BigInt(m[1] as string), BigInt(m[2] as string), BigInt(m[3] ?? '0')]
     for (const [a, b, c] of [[M, mi, p], [M, mi, p + 1n], [M, mi + 1n, 0n], [M + 1n, 0n, 0n], [M, mi, p > 0n ? p - 1n : 0n], [M, mi > 0n ? mi - 1n : 0n, 9n]]) {
@@ -880,7 +888,8 @@ export const hex: Ecosystem = {
   },
   admitted: hexAdmitted,
   raiseFloor: hexRaiseFloor,
-  alternatives: (range) => range.split(/\s+or\s+/).map((a) => a.trim())
+  alternatives: (range) => range.split(/\s+or\s+/).map((a) => a.trim()),
+  alternativeSeparator: ' or '
 }
 
 export const ecosystems = { PyPI: pypi, npm, 'crates.io': cargo, Packagist: packagist, RubyGems: rubygems, NuGet: nuget, Go: golang, Hex: hex } as const

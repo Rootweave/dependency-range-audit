@@ -1,5 +1,6 @@
 # Reads [[requirement, [versions...]], ...] as JSON on stdin; prints per case [valid, [match? per version (null if the
-# version does not parse)], [compare of consecutive valid versions]] with Elixir's Version (allow_pre: false).
+# version does not parse)], [compare of consecutive valid versions]] with Elixir's Version (allow_pre: true, as
+# Hex 2's resolver matches).
 cases = JSON.decode!(IO.read(:stdio, :eof))
 out =
   for [req, versions] <- cases do
@@ -7,7 +8,7 @@ out =
     results =
       for v <- versions do
         case {Version.parse(v), parsed} do
-          {{:ok, _}, {:ok, r}} -> Version.match?(v, r, allow_pre: false)
+          {{:ok, _}, {:ok, r}} -> Version.match?(v, r)
           {{:ok, _}, :error} -> "valid"
           {:error, _} -> nil
         end

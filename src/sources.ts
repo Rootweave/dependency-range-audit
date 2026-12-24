@@ -20,7 +20,7 @@ type Fetch = typeof fetch
 
 async function getJson (fetchFn: Fetch, url: string, init: RequestInit = {}, notFound: unknown = undefined): Promise<unknown> {
   let lastError: unknown
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     try {
       const response = await fetchFn(url, {
         ...init,
@@ -30,7 +30,7 @@ async function getJson (fetchFn: Fetch, url: string, init: RequestInit = {}, not
       if (response.status === 404 && notFound !== undefined) return notFound
       if (response.status === 429 || response.status >= 500) {
         lastError = new SourceError(`${url}: HTTP ${response.status}`)
-        await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt))
+        await new Promise((resolve) => setTimeout(resolve, retryDelay(response, attempt)))
         continue
       }
       if (!response.ok) throw new SourceError(`${url}: HTTP ${response.status}`)
@@ -64,6 +64,18 @@ async function getText (fetchFn: Fetch, url: string): Promise<string | null> {
     }
   }
   throw new SourceError(`${url}: ${String(lastError)}`)
+}
+
+/**
+ * How long to wait before retrying: Retry-After or a rate-limit reset time (hex.pm's x-ratelimit-reset) when the
+ * server gives one (at most a minute), otherwise 1, 2, 4, ... seconds.
+ */
+function retryDelay (response: Response, attempt: number): number {
+  const after = Number(response.headers.get('retry-after'))
+  if (Number.isFinite(after) && after > 0) return Math.min(after, 60) * 1000
+  const reset = Number(response.headers.get('x-ratelimit-reset'))
+  if (Number.isFinite(reset) && reset > 0) return Math.min(Math.max(reset * 1000 - Date.now(), 1000), 60_000)
+  return 1000 * 2 ** attempt
 }
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)

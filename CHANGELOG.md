@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- Hex (Elixir): `mix.exs` dependency tuples, Elixir's requirement syntax and
-  Hex's pre-release rule, hex.pm versions, rewrites (`~> 1.6.0 and >= 1.6.19`)
-  and `--fix`.
+- Hex (Elixir): `mix.exs` dependency tuples (multi-line ones too), Elixir's
+  requirement syntax as Hex's resolver uses it (pre-releases included), hex.pm
+  versions (waiting for its rate limit), rewrites (`~> 1.6.0 and >= 1.6.19`)
+  and `--fix`; Mix's deps/ and _build/ are not searched.
 
 ## 0.5.0 (2026-12-24)
 

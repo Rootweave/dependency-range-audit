@@ -79,9 +79,10 @@ and, after 0.5.0, Hex (`mix.exs`).
   (minimum version selection gives a build the highest required version),
   so its admitted versions are the required one and the releases above it.
 - Hex (Elixir) requirements (`src/hex`, ported from Elixir's `Version`):
-  requirement parsing, `Version.match?` with `allow_pre: false` (how Hex
-  resolves) and version order agree with Elixir 1.18.6 on 15,000 random
-  requirements (`scripts/differential-hex`).
+  requirement parsing, `Version.match?` and version order agree with
+  Elixir 1.18.6 on 20,000 random requirements (`scripts/differential-hex`).
+  Hex's resolver (hex_solver) checks requirements as plain ranges and only
+  prefers stable releases, so pre-releases count as admitted.
 - OSV evaluation: for every published version of 11 packages (Django,
   requests, Jinja2, PyYAML, urllib3, Pillow, lodash, minimist, axios,
   express, ws; 1,697 versions) and 8 crates (tokio, hyper, openssl, time,

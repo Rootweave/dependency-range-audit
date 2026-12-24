@@ -864,35 +864,89 @@ export function readGoMod (content: string, file: string): ManifestEntries {
  */
 export function readMixExs (content: string, file: string): ManifestEntries {
   const out: ManifestEntries = { declared: [], skipped: [] }
-  content.split(/\r?\n/).forEach((raw, i) => {
-    const line = i + 1
-    const code = raw.replace(/#.*$/, '')
-    for (const m of code.matchAll(/\{\s*:([a-z_][a-z0-9_]*)\s*,\s*("[^"]*"|[a-z_]+:)([^{}]*)\}/g)) {
-      const atom = m[1] as string
-      const tuple = m[0] as string
-      const second = m[2] as string
-      const rest = second.endsWith(':') ? `${second}${m[3] as string}` : m[3] as string
-      const only = /\bonly:\s*(\[[^\]]*\]|:\w+)/.exec(rest)
-      const groups = only === null ? [] : [...(only[1] as string).matchAll(/:(\w+)/g)].map((g) => g[1] as string)
-      const section = groups.length > 0 ? `deps (only ${groups.join(', ')})` : 'deps'
-      const skip = (reason: string): void => { out.skipped.push({ file, section, line, text: tuple, reason }) }
-      if (/\b(path|git|github|in_umbrella|organization|repo):/.test(rest)) { skip('not from hex.pm (path, git, umbrella or another repository)'); continue }
-      if (!second.startsWith('"')) { skip('no version requirement'); continue }
-      const range = second.slice(1, -1)
-      if (!ecosystems.Hex.isValidRange(range)) { skip('not a Hex version requirement'); continue }
-      const hexName = /\bhex:\s*:([a-z_][a-z0-9_]*)/.exec(rest)
-      out.declared.push({
-        ecosystem: 'Hex',
-        name: hexName !== null ? hexName[1] as string : atom,
-        range,
-        file,
-        section,
-        line,
-        text: tuple,
-        withRange: (r) => tuple.replace(second, JSON.stringify(r))
-      })
+  const lines = content.split(/\r?\n/)
+  // Code only: comments and heredocs (triple-quoted strings) blanked out.
+  const TRIPLE = /("""|''')/
+  let inHeredoc = false
+  const code = lines.map((raw) => {
+    if (inHeredoc) {
+      if (new RegExp(`^\\s*${TRIPLE.source}`).test(raw)) inHeredoc = false
+      return ''
     }
+    const withoutComment = raw.replace(/#(?!\{).*$/, '')
+    if (new RegExp(`${TRIPLE.source}\\s*$`).test(withoutComment)) {
+      inHeredoc = true
+      return withoutComment.replace(new RegExp(`${TRIPLE.source}\\s*$`), '')
+    }
+    return withoutComment
   })
+  const handleTuple = (tuple: string, line: number, multiline: boolean): void => {
+    const m = /^\{\s*:([a-z_][a-z0-9_]*)\s*,\s*(.*)\}$/.exec(tuple)
+    if (m === null) {
+      if (/^\{\s*:"/.test(tuple)) out.skipped.push({ file, section: 'deps', line, text: tuple, reason: 'not a plain dependency tuple' })
+      return
+    }
+    const atom = m[1] as string
+    const body = m[2] as string
+    const req = /^"([^"#]*)"\s*(?:,|$)/.exec(body)
+    const rest = req === null ? body : body.slice(req[0].length)
+    const only = /\bonly:\s*(\[[^\]]*\]|:\w+)/.exec(rest)
+    const groups = only === null ? [] : [...(only[1] as string).matchAll(/:(\w+)/g)].map((g) => g[1] as string)
+    const section = groups.length > 0 ? `deps (only ${groups.join(', ')})` : 'deps'
+    const skip = (reason: string): void => { out.skipped.push({ file, section, line, text: tuple, reason }) }
+    if (/\b(path|git|github|in_umbrella|organization):/.test(rest) || (/\brepo:/.test(rest) && !/\brepo:\s*"hexpm"/.test(rest))) {
+      skip('not from hex.pm (path, git, umbrella or another repository)')
+      return
+    }
+    if (req === null) {
+      if (/^[a-z_]+:/.test(body) || body.trim() === '') skip('no version requirement')
+      else skip('the requirement is not a plain string (a module attribute, interpolation or sigil)')
+      return
+    }
+    const range = req[1] as string
+    if (!ecosystems.Hex.isValidRange(range)) { skip('not a Hex version requirement'); return }
+    const hexName = /\bhex:\s*(?::([a-z_][a-z0-9_]*)|"([a-z_][a-z0-9_]*)")/.exec(rest)
+    const original = `"${range}"`
+    out.declared.push({
+      ecosystem: 'Hex',
+      name: hexName !== null ? (hexName[1] ?? hexName[2]) as string : atom,
+      range,
+      file,
+      section,
+      line,
+      text: tuple,
+      withRange: (r) => tuple.replace(original, JSON.stringify(r)),
+      ...(multiline ? { note: 'written over several lines (--fix leaves it to you)' } : {})
+    })
+  }
+  for (let i = 0; i < code.length; i++) {
+    const text = code[i] as string
+    let at = text.indexOf('{:')
+    while (at >= 0) {
+      // The tuple up to its closing brace, joining the next lines if needed (braces counted outside strings).
+      let depth = 0
+      let inString = false
+      let end = -1
+      let k = at
+      let joined = text
+      let next = i
+      for (;;) {
+        for (; k < joined.length; k++) {
+          const c = joined[k] as string
+          if (c === '"' && joined[k - 1] !== '\\') inString = !inString
+          else if (!inString && c === '{') depth++
+          else if (!inString && c === '}') { depth--; if (depth === 0) { end = k; break } }
+        }
+        if (end >= 0 || next + 1 >= code.length || next - i > 20) break
+        next++
+        joined += ' ' + (code[next] as string).trim()
+      }
+      if (end < 0) break
+      handleTuple(joined.slice(at, end + 1).replace(/\s+/g, ' '), i + 1, next > i)
+      if (next > i) { i = next; break }
+      at = text.indexOf('{:', end + 1)
+    }
+  }
   return out
 }
 
