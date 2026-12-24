@@ -15,7 +15,7 @@ Audits the version ranges declared in package.json, pyproject.toml, pip
 requirements files, Pipfile, go.mod, Cargo.toml, composer.json, Gemfile, *.gemspec and MSBuild
 project files (*.csproj, Directory.Packages.props) against OSV advisories. A DIRECTORY stands for the manifests in its tree (without
 node_modules, virtual environments, site-packages, vendor, target, build,
-dist, bin, obj and hidden directories). Use -- before a manifest whose name
+dist, bin, obj, testdata and hidden directories). Use -- before a manifest whose name
 starts with "-".
 Without arguments, uses the manifests in the current directory. A
 PACKAGE-URL (pkg:pypi/django@5.0, pkg:npm/express, pkg:cargo/tokio@1.40.0,
@@ -51,6 +51,7 @@ function printText (report: Report, out: (line: string) => void): void {
     if (a.status === 'ok') continue
     console.log(`${d.file}${d.line > 0 ? `:${d.line}` : ''} [${d.section}] ${d.text}`)
     if (d.note !== undefined) console.log(`  note: ${d.note}`)
+    if (d.ecosystem === 'Go' && a.published === 0) console.log('  note: the module proxy lists no tagged versions of this module (pseudo-versions only)')
     if (a.status === 'no-versions') {
       console.log(a.published === 0
         ? '  the registry has no versions of this package (a virtual, private or removed package?)'
@@ -94,7 +95,7 @@ function printText (report: Report, out: (line: string) => void): void {
 const MANIFEST = /^(package\.json|pyproject\.toml|go\.mod|Cargo\.toml|composer\.json|Gemfile|gems\.rb|Directory\.Packages\.props|Pipfile|requirements[\w.-]*\.(txt|in)|.+\.(csproj|fsproj|vbproj|gemspec))$/i
 // Directories of installed or built dependencies, virtual environments and version control.
 // (Listed in the usage text; keep both in step.)
-const SKIP = new Set(['node_modules', 'bower_components', '.git', '.hg', '.svn', '.venv', 'venv', '.tox', '.nox', '__pycache__',
+const SKIP = new Set(['testdata', 'node_modules', 'bower_components', '.git', '.hg', '.svn', '.venv', 'venv', '.tox', '.nox', '__pycache__',
   'site-packages', 'vendor', 'target', 'dist', 'build', 'bin', 'obj', '.next', '.cache', '.gradle', '.idea', '.vscode'])
 
 /** The manifests in a directory tree (not following symbolic links), as paths that start with `dir`. */
@@ -228,6 +229,23 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
       unreadableFiles.push({ file, error: (error as Error).message.split('\n')[0] as string })
     }
   }
+  // Go: private modules (GONOPROXY, or GOPRIVATE) are neither looked up on the public proxy nor sent to OSV.
+  const privatePatterns = (process.env.GONOPROXY ?? process.env.GOPRIVATE ?? '').split(',').map((p) => p.trim()).filter((p) => p !== '')
+  if (privatePatterns.length > 0) {
+    const glob = (pattern: string, element: string): boolean => new RegExp(`^${pattern.split('').map((c) => (c === '*' ? '[^/]*' : c === '?' ? '[^/]' : c.replace(/[.+^${}()|[\]\\]/g, '\\$&'))).join('')}$`).test(element)
+    const isPrivate = (path: string): boolean => privatePatterns.some((p) => {
+      const pe = p.split('/')
+      const me = path.split('/')
+      return me.length >= pe.length && pe.every((e, i) => glob(e, me[i] as string))
+    })
+    for (let i = declared.length - 1; i >= 0; i--) {
+      const d = declared[i] as Declared
+      if (d.ecosystem === 'Go' && isPrivate(d.name)) {
+        skipped.push({ file: d.file, section: d.section, line: d.line, text: d.text, reason: 'a private module (GONOPROXY/GOPRIVATE)' })
+        declared.splice(i, 1)
+      }
+    }
+  }
   // Development sections: what only the project's own developers install.
   const DEV_WORDS = 'dev|develop|development|devDependencies|require-dev|dev-packages|dev-dependencies|dev_dependencies|add_development_dependency|test|tests|testing|doc|docs|documentation|lint|linting|typing|types|style|check|ci'
   const isDev = (section: string): boolean => new RegExp(`(^|[.\\s_:,()-])(${DEV_WORDS})([.\\s_:,()-]|$)`, 'i').test(section)
@@ -247,6 +265,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
       if (result.applied.length > 0) writeFileSync(at(file), result.content)
       const log = json || sarif ? console.error : console.log
       for (const f of result.applied) log(`fixed ${file}:${f.declared.line}: ${f.suggestion as string}`)
+      if (result.applied.length > 0 && /(^|[\\/])go\.mod$/.test(file)) log(`${file}: run "go mod tidy" to update go.sum (it may also raise the go directive)`)
       for (const n of result.notApplied) log(`not fixed ${file}:${n.finding.declared.line}: ${n.reason}`)
     }
   }

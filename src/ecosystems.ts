@@ -35,6 +35,8 @@ export interface AuditContext {
   allowPrereleases?: boolean
   /** The project's own platform requirement (requires-python, engines.node, rust-version, require.php). */
   projectPlatform?: string
+  /** Go: versions the go.mod excludes. */
+  excluded?: string[]
 }
 
 export interface Ecosystem {
@@ -756,19 +758,30 @@ export const poetry: Ecosystem = {
 const withV = (v: string): string => {
   if (!/^[0-9]/.test(v)) return v
   const m = /^([0-9]+(?:\.[0-9]+){0,2})(.*)$/.exec(v) as RegExpExecArray
-  return 'v' + (m[1] as string).split('.').map((n) => n.replace(/^0+(?=[0-9])/, '')).join('.') + (m[2] as string)
+  const numbers = (m[1] as string).split('.').map((n) => n.replace(/^0+(?=[0-9])/, ''))
+  // "2.1-beta.5" (no patch number before a pre-release) is read as 2.1.0-beta.5.
+  while ((m[2] as string) !== '' && numbers.length < 3) numbers.push('0')
+  return 'v' + numbers.join('.') + (m[2] as string)
 }
-const goCompare = (a: string, b: string): number => compareGoVersions(withV(a), withV(b))
+/** Go's order; a version that is not a Go version (after withV) cannot be placed, so OSV ranges with one are unevaluated. */
+const goCompare = (a: string, b: string): number => {
+  const x = withV(a)
+  const y = withV(b)
+  if (!isValidGoVersion(x) || !isValidGoVersion(y)) throw new Error(`not a Go module version: ${JSON.stringify(isValidGoVersion(x) ? b : a)}`)
+  return compareGoVersions(x, y)
+}
 const goPre = (v: string): boolean => (parseGoVersion(withV(v))?.pre.length ?? 0) > 0
 
 /**
  * A go.mod requirement is a minimum: minimum version selection gives a build the highest version that any module in
  * it requires. Admitted: the required version itself and the released (non-pre-release) versions above it.
  */
-function goAdmitted (range: string, published: PublishedVersion[]): string[] {
+function goAdmitted (range: string, published: PublishedVersion[], context?: AuditContext): string[] {
   const required = range.trim()
   if (!isValidGoVersion(required)) throw new Error(`invalid Go module version ${JSON.stringify(range)}`)
-  const out = new Set(published.map((p) => p.version).filter((v) => isValidGoVersion(v) && !goPre(v) && goCompare(v, required) >= 0))
+  // Retracted (yanked) and excluded versions are not selected, the required version itself aside.
+  const excluded = new Set(context?.excluded ?? [])
+  const out = new Set(published.filter((p) => p.yanked !== true && isValidGoVersion(p.version) && !goPre(p.version) && !excluded.has(p.version) && goCompare(p.version, required) >= 0).map((p) => p.version))
   out.add(required)
   return sortAscending(golang, [...out])
 }
@@ -787,10 +800,11 @@ export const golang: Ecosystem = {
   },
   admitted: goAdmitted,
   // The raised requirement is the floor itself (a published release, so admitted after the raise exactly as before).
-  raiseFloor: (range, floor, published) => {
-    if (!isValidGoVersion(floor) || goPre(floor)) return null
-    const expected = goAdmitted(range, published).filter((v) => goCompare(v, floor) >= 0)
-    return sameList(goAdmitted(floor, published), expected) ? floor : null
+  raiseFloor: (range, floor, published, context) => {
+    if (!isValidGoVersion(floor) || goPre(floor) || (context?.excluded ?? []).includes(floor)) return null
+    if (published.some((p) => p.version === floor && p.yanked === true)) return null
+    const expected = goAdmitted(range, published, context).filter((v) => goCompare(v, floor) >= 0)
+    return sameList(goAdmitted(floor, published, context), expected) ? floor : null
   }
 }
 

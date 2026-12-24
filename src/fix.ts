@@ -46,8 +46,14 @@ function candidates (content: string, file: string, finding: Finding): Edit[] {
       for (const at of occurrences(content, from)) edits.push({ start: at, end: at + from.length, replacement: to })
     }
   } else if (base === 'go.mod') {
-    // "module version", in a require line or block; verification finds the one of this requirement.
-    for (const at of occurrences(content, text)) edits.push({ start: at, end: at + text.length, replacement: suggestion })
+    // "module version", in a require line or block (the path may be quoted, any spaces or tabs between);
+    // verification finds the one of this requirement.
+    const [mod, version] = text.split(' ') as [string, string]
+    const esc = (x: string): string => x.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+    const next = finding.audit.rewritten as string
+    for (const m of content.matchAll(new RegExp(`(["\`]?${esc(mod)}["\`]?[ \t]+)${esc(version)}(?=[ \t]|$|\\r|//)`, 'gm'))) {
+      edits.push({ start: m.index + (m[1] as string).length, end: m.index + m[0].length, replacement: next })
+    }
   } else if (base === 'Pipfile') {
     // The version string ("*" for any version); verification finds the one of this package.
     const range = finding.declared.range === '' ? '*' : finding.declared.range

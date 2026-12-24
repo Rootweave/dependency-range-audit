@@ -299,3 +299,12 @@ test('go.mod', async () => {
   ])
   assert.deepEqual(skipped.map((s) => s.reason), ['replaced by a replace directive'])
 })
+
+test('review 10: go.mod excludes, shorthand versions, module path checks, the indirect rule', async () => {
+  const { readGoMod } = await import('../dist/index.js')
+  const { declared, skipped } = readGoMod('module x\nrequire (\n\ta.example/m v1.2\n\tb.example/../x v1.0.0\n\tc.example/n v1.0.0 // indirect; needed by d\n\td.example/o v1.0.0 // not indirect\n)\nexclude a.example/m v1.3.0\n', 'go.mod')
+  assert.deepEqual(declared.map((d) => [d.name, d.range, d.section, d.context]), [
+    ['a.example/m', 'v1.2.0', 'require', { excluded: ['v1.3.0'] }], ['c.example/n', 'v1.0.0', 'require (indirect)', undefined], ['d.example/o', 'v1.0.0', 'require', undefined]
+  ])
+  assert.deepEqual(skipped.map((s) => s.reason), ['not a module path'])
+})

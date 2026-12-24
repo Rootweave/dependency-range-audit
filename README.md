@@ -89,8 +89,11 @@ Supported: PyPI (`pyproject.toml` including Poetry's
   rails-html-sanitizer; 1,820 versions), 28,635 of 28,635; for 7 NuGet
   packages (486 versions), 675 of 675; for 9 Go modules (golang.org/x/net,
   golang.org/x/crypto, Docker, runc, Vault, Kubernetes, ...), 86,955 of
-  86,955 (OSV's Go records sometimes write release numbers with leading
-  zeros, `19.03.9`, which are read as numbers, as osv.dev does)
+  86,955, and for argo-cd/v2 and mindoc, whose records write versions like
+  `2.1-beta.5`, the same as osv.dev too (OSV's Go records sometimes write
+  release numbers with leading zeros, `19.03.9`, or no patch number before
+  a pre-release; both are read as osv.dev reads them, and versions that are
+  still not Go versions, such as `1.0.25.1`, make the advisory unevaluated)
   (`scripts/compare-osv-api`, 2026-12-23).
 - A first run on real declarations (`scripts/corpus`, 2026-12-23): the
   `Requires-Dist` of the 300 most downloaded PyPI projects (2,436 ranges),
@@ -273,8 +276,8 @@ const audit = auditRange(pypi, 'pkg', '>=1.0,<3', [{ version: '1.0' }, { version
 console.log(audit.status, audit.safeFloor, audit.rewritten) // raise-floor 1.2 >=1.2,<3
 ```
 
-The ecosystems are `pypi`, `poetry`, `npm`, `cargo`, `packagist`, `rubygems`
-and `nuget` (each with `admitted`, `raiseFloor`, `compare`, ...); readers for
+The ecosystems are `pypi`, `poetry`, `npm`, `cargo`, `packagist`, `rubygems`,
+`nuget` and `golang` (each with `admitted`, `raiseFloor`, `compare`, ...); readers for
 each manifest type (`readPyproject`, `readPackageJson`, ...), `applyFixes`,
 `toSarif` and `runCli` are exported too. Types are included.
 
@@ -366,6 +369,11 @@ requirements.txt:3 [requirements] requests>=2.20
   unlisted); spaces inside version numbers (`1. 0`), which NuGet accepts,
   are rejected here; floating ranges (`1.*`) get no rewrite; MSBuild properties
   (`$(Version)`) are skipped.
+- Go: the `go` and `toolchain` directives are not checked against OSV's
+  stdlib and toolchain advisories; retracted versions (from the newest
+  version's go.mod) and excluded versions are never suggested; private
+  modules (GONOPROXY or GOPRIVATE) are skipped. After `--fix`, run
+  `go mod tidy`, which updates go.sum and may raise the go directive.
 - Release series are the first two version numbers; projects whose
   maintained lines are organized differently get less useful series floors.
 - A rewritten Cargo requirement is checked on the published versions and on

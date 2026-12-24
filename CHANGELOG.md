@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Go modules: `go.mod` requirements (minimums), module proxy versions,
-  rewrites and `--fix`.
+  retracted and excluded versions, GONOPROXY/GOPRIVATE, rewrites and `--fix`.
+- The CLI ends quietly when its output pipe closes.
 
 ## 0.4.0 (2026-12-24)
 

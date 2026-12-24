@@ -29,7 +29,7 @@ export interface Declared {
   /** A dialect of the ecosystem's range syntax: Poetry's constraints in pyproject.toml. */
   flavor?: 'poetry'
   /** What the manifest says beyond the range (minimum-stability, allow-prereleases). */
-  context?: { minimumStability?: string, allowPrereleases?: boolean, projectPlatform?: string }
+  context?: { minimumStability?: string, allowPrereleases?: boolean, projectPlatform?: string, excluded?: string[] }
 }
 
 export interface Skipped {
@@ -777,6 +777,12 @@ export function readMsbuild (content: string, file: string): ManifestEntries {
  * go.mod: require directives (single lines and blocks). A requirement is a minimum version. Modules that a replace
  * directive points elsewhere are skipped; `// indirect` requirements are audited too (in their own section).
  */
+/** A Go version in canonical form: the shorthands v1 and v1.2 become v1.0.0 and v1.2.0; build metadata stays. */
+function canonicalGo (v: string): string {
+  const m = /^v(\d+)(?:\.(\d+))?$/.exec(v)
+  return m === null ? v : `v${m[1] as string}.${m[2] ?? '0'}.0`
+}
+
 export function readGoMod (content: string, file: string): ManifestEntries {
   const out: ManifestEntries = { declared: [], skipped: [] }
   const lines = content.split(/\r?\n/)
@@ -787,6 +793,7 @@ export function readGoMod (content: string, file: string): ManifestEntries {
   const unquote = (s: string): string => (s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s.startsWith('`') && s.endsWith('`') ? s.slice(1, -1) : s)
   // replace OLD [VERSION] => NEW [VERSION]: OLD (in every version, or in that one) comes from elsewhere.
   const replaced = new Map<string, string | null>()
+  const excluded = new Map<string, string[]>()
   let block: string | null = null
   const requires: Array<{ module: string, version: string, line: number, indirect: boolean, raw: string }> = []
   lines.forEach((raw, i) => {
@@ -799,11 +806,16 @@ export function readGoMod (content: string, file: string): ManifestEntries {
     }
     const m = /^(require|replace|exclude|retract)\s*\($/.exec(c)
     if (m !== null) { block = m[1] as string; return }
-    const d = /^(require|replace)\s+(.+)$/.exec(c)
+    const d = /^(require|replace|exclude)\s+(.+)$/.exec(c)
     if (d !== null) handle(d[1] as string, d[2] as string, raw, i + 1)
   })
   function handle (kind: string, body: string, raw: string, line: number): void {
     const parts = body.split(/\s+/)
+    if (kind === 'exclude' && parts.length === 2) {
+      const m = unquote(parts[0] as string)
+      excluded.set(m, [...(excluded.get(m) ?? []), canonicalGo(unquote(parts[1] as string))])
+      return
+    }
     if (kind === 'replace') {
       const arrow = parts.indexOf('=>')
       if (arrow < 1) return
@@ -811,7 +823,9 @@ export function readGoMod (content: string, file: string): ManifestEntries {
       return
     }
     if (kind !== 'require' || parts.length !== 2) return
-    requires.push({ module: unquote(parts[0] as string), version: unquote(parts[1] as string), line, indirect: /\/\/\s*indirect\b/.test(raw), raw: body })
+    // Go's rule: the line's comment is "indirect", or starts with "indirect;".
+    const comment = raw.indexOf('//') < 0 ? '' : raw.slice(raw.indexOf('//') + 2).trim()
+    requires.push({ module: unquote(parts[0] as string), version: unquote(parts[1] as string), line, indirect: comment === 'indirect' || comment.startsWith('indirect;'), raw: body })
   }
   for (const r of requires) {
     const section = r.indirect ? 'require (indirect)' : 'require'
@@ -822,7 +836,23 @@ export function readGoMod (content: string, file: string): ManifestEntries {
       continue
     }
     if (!isValidGoVersion(r.version)) { out.skipped.push({ file, section, line: r.line, text, reason: 'not a module version' }); continue }
-    out.declared.push({ ecosystem: 'Go', name: r.module, range: r.version, file, section, line: r.line, text, withRange: (v) => `${r.module} ${v}` })
+    // Module paths: what the go command accepts (no "." or ".." elements, no "@"), which also keeps URLs well-formed.
+    if (!/^[A-Za-z0-9._~+\/-]+$/.test(r.module) || r.module.split('/').some((e) => e === '' || e === '.' || e === '..')) {
+      out.skipped.push({ file, section, line: r.line, text, reason: 'not a module path' })
+      continue
+    }
+    const ex = excluded.get(r.module)
+    out.declared.push({
+      ecosystem: 'Go',
+      name: r.module,
+      range: canonicalGo(r.version),
+      file,
+      section,
+      line: r.line,
+      text,
+      withRange: (v) => `${r.module} ${v}`,
+      ...(ex !== undefined ? { context: { excluded: ex } } : {})
+    })
   }
   return out
 }

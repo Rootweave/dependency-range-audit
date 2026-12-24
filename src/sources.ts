@@ -1,6 +1,7 @@
 // Published versions from the registries and advisories from the OSV API, fetched once per package and run.
 import type { PublishedVersion } from './ecosystems.js'
 import type { OsvRecord } from './osv.js'
+import { compareGoVersions, isValidGoVersion } from './golang/semver.js'
 
 export interface Sources {
   versions: (ecosystem: Ecosystem, name: string) => Promise<PublishedVersion[]>
@@ -150,8 +151,25 @@ export function nugetVersions (data: unknown): PublishedVersion[] {
 export const goEscape = (path: string): string => path.replace(/[A-Z]/g, (c) => `!${c.toLowerCase()}`)
 
 /** proxy.golang.org/MODULE/@v/list: the tagged versions, one per line (pseudo-versions are not listed). */
-export function goVersions (text: string): PublishedVersion[] {
-  return text.split('\n').map((l) => l.trim()).filter((l) => l !== '').map((version) => ({ version }))
+export function goVersions (text: string, retracted: (v: string) => boolean = () => false): PublishedVersion[] {
+  return text.split('\n').map((l) => l.trim()).filter((l) => l !== '').map((version) => ({ version, ...(retracted(version) ? { yanked: true } : {}) }))
+}
+
+/** The retract directives of a go.mod (single versions and [low, high] intervals), as a test for a version. */
+export function goRetractions (mod: string, compare: (a: string, b: string) => number): (v: string) => boolean {
+  const items: Array<[string, string]> = []
+  let block = false
+  for (const raw of mod.split(/\r?\n/)) {
+    const line = raw.replace(/\/\/.*$/, '').trim()
+    if (block) { if (line === ')') { block = false; continue } } else if (/^retract\s*\($/.test(line)) { block = true; continue } else if (!line.startsWith('retract')) continue
+    const body = block ? line : line.replace(/^retract\s+/, '')
+    const interval = /^\[\s*(\S+?)\s*,\s*(\S+?)\s*\]$/.exec(body)
+    if (interval !== null) items.push([interval[1] as string, interval[2] as string])
+    else if (/^v\S+$/.test(body)) items.push([body, body])
+  }
+  return (v) => items.some(([lo, hi]) => {
+    try { return compare(v, lo) >= 0 && compare(v, hi) <= 0 } catch { return false }
+  })
 }
 
 /** The crates.io sparse index: one JSON object per line, with `vers` and `yanked`. */
@@ -204,7 +222,16 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
       let p = versionCache.get(key)
       if (p === undefined) {
         p = ecosystem === 'Go'
-          ? getText(fetchFn, `${goProxy}/${goEscape(name).split('/').map(encodeURIComponent).join('/')}/@v/list`).then((t) => (t === null ? [] : goVersions(t)))
+          ? (async () => {
+              const base = `${goProxy}/${goEscape(name).split('/').map(encodeURIComponent).join('/')}/@v`
+              const list = await getText(fetchFn, `${base}/list`)
+              if (list === null || list.trim() === '') return []
+              // Retractions are declared in the go.mod of the newest version.
+              const versions = goVersions(list)
+              const newest = versions.map((v) => v.version).filter(isValidGoVersion).sort(compareGoVersions).at(-1)
+              const mod = newest === undefined ? null : await getText(fetchFn, `${base}/${encodeURIComponent(newest)}.mod`).catch(() => null)
+              return mod === null ? versions : goVersions(list, goRetractions(mod, compareGoVersions))
+            })()
           : ecosystem === 'NuGet'
           ? getJson(fetchFn, `${nugetApi}/${encodeURIComponent(name.toLowerCase())}/index.json`, {}, null).then((d) => (d === null ? [] : nugetVersions(d)))
           : ecosystem === 'RubyGems'

@@ -366,3 +366,19 @@ test('Go modules: a requirement is a minimum; OSV versions without "v" and with 
   assert.deepEqual(auditRange(golang, 'm', 'v1.0.0', pub('v1.0.0', 'v20.10.0+incompatible', 'v24.0.0+incompatible'), docker).vulnerable.map((v) => v.version), ['v20.10.0+incompatible'])
   assert.equal(goEscape('github.com/BurntSushi/toml'), 'github.com/!burnt!sushi/toml')
 })
+
+test('review 10: Go versions OSV writes oddly, excluded and retracted versions', async () => {
+  const { golang, goVersions } = await import('../dist/index.js')
+  const { goRetractions } = await import('../dist/sources.js')
+  const { compareGoVersions } = await import('../dist/golang/semver.js')
+  const odd = (events) => [{ id: 'O', affected: [{ package: { ecosystem: 'Go', name: 'm' }, ranges: [{ type: 'ECOSYSTEM', events }] }] }]
+  assert.deepEqual(auditRange(golang, 'm', 'v1.0.0', pub('v1.0.0', 'v2.1.0'), odd([{ introduced: '0' }, { fixed: '2.1-beta.5' }])).vulnerable.map((v) => v.version), ['v1.0.0'])
+  assert.deepEqual(auditRange(golang, 'm', 'v1.0.0', pub('v1.0.0'), odd([{ introduced: '0' }, { fixed: '1.0.25.1' }])).unevaluated, ['O'])
+  const versions = pub('v1.0.0', 'v1.1.0', { version: 'v1.2.0', yanked: true }, 'v1.3.0')
+  const recs = odd([{ introduced: '0' }, { fixed: '1.1.0' }])
+  assert.equal(auditRange(golang, 'm', 'v1.0.0', versions, recs).rewritten, 'v1.1.0')
+  assert.equal(auditRange(golang, 'm', 'v1.0.0', versions, recs, { excluded: ['v1.1.0'] }).rewritten, 'v1.3.0')
+  assert.deepEqual(auditRange(golang, 'm', 'v1.0.0', pub('v1.0.0'), recs, { excluded: ['v1.0.0'] }).admitted, ['v1.0.0'], 'the required version itself stays')
+  const retracted = goRetractions('module m\nretract v1.2.0 // broken\nretract (\n\t[v1.4.0, v1.4.9]\n)\n', compareGoVersions)
+  assert.deepEqual(goVersions('v1.2.0\nv1.3.0\nv1.4.2\n', retracted).map((v) => [v.version, v.yanked === true]), [['v1.2.0', true], ['v1.3.0', false], ['v1.4.2', true]])
+})
