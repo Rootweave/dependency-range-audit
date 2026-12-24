@@ -48,7 +48,9 @@ function printText (report: Report, out: (line: string) => void): void {
     console.log(`${d.file}:${d.line} [${d.section}] ${d.text}`)
     if (d.note !== undefined) console.log(`  note: ${d.note}`)
     if (a.status === 'no-versions') {
-      console.log('  admits no published version')
+      console.log(a.published === 0
+        ? '  the registry has no versions of this package (a virtual, private or removed package?)'
+        : '  admits no published version')
       continue
     }
     const ids = a.distinct

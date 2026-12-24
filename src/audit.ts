@@ -57,6 +57,8 @@ export interface RangeAudit {
   status: Status
   /** Admitted published versions, ascending. */
   admitted: string[]
+  /** How many versions the registry lists (0: the package is not published there). */
+  published: number
   /** The admitted versions that are known to be vulnerable, ascending. */
   vulnerable: VulnerableVersion[]
   /** For 'raise-floor': the smallest admitted version above every vulnerable admitted version. */
@@ -130,6 +132,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
   const result: RangeAudit = {
     status: 'ok',
     admitted,
+    published: published.length,
     vulnerable,
     safeFloor: null,
     rewritten: null,
