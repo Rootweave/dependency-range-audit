@@ -101,7 +101,7 @@ Supported: PyPI (`pyproject.toml` including Poetry's
   Every suggested rewrite was verified to admit exactly the intended
   versions; the run raised no errors. A larger rerun with 0.3.0 (2026-12-24) on the
   declarations of the 1,000 most downloaded PyPI projects, 500 crates, 500
-  Packagist packages and 200 gems (15,133 ranges) raised no errors either;
+  Packagist packages and the crawled gems (15,133 ranges) raised no errors either;
   2,856 ranges admit known-vulnerable versions that a higher lower bound
   excludes, and every one got a verified rewrite. These numbers count advisories that
   OSV lists today, including ones for versions far below the declared
