@@ -123,3 +123,21 @@ test('--python for requirements files', async () => {
   assert.match(out.join('\n'), /no safe lower bound keeps every Python version the project supports/)
   assert.equal(await runCli(['--python', 'nonsense', 'requirements.txt'], { sources: py, cwd, out: () => {}, err: () => {} }), 2)
 })
+
+test('package URLs: the declarations of a published release', async () => {
+  const { parsePackageUrl } = await import('../dist/index.js')
+  assert.deepEqual(parsePackageUrl('pkg:pypi/django@5.0'), { type: 'pypi', name: 'django', version: '5.0' })
+  assert.deepEqual(parsePackageUrl('pkg:npm/%40babel/core'), { type: 'npm', name: '@babel/core', version: null })
+  assert.deepEqual(parsePackageUrl('pkg:composer/laravel/framework@v11.0.0'), { type: 'composer', name: 'laravel/framework', version: 'v11.0.0' })
+  assert.equal(parsePackageUrl('pkg:maven/a/b@1'), null)
+  assert.equal(parsePackageUrl('pkg:pypi/a/b'), null)
+  const readPublished = async (ref) => ({
+    declared: [{ ecosystem: 'PyPI', name: 'pkg', range: '>=1.0', file: `pkg:pypi/${ref.name}@1`, section: 'Requires-Dist', line: 0, text: 'pkg>=1.0', withRange: (r) => `pkg${r}` }],
+    skipped: []
+  })
+  const out = []
+  const code = await runCli(['pkg:pypi/lib'], { sources, readPublished, cwd: tmpdir(), out: (l) => out.push(l), err: () => {} })
+  assert.equal(code, 1)
+  assert.match(out.join('\n'), /pkg:pypi\/lib@1 \[Requires-Dist\] pkg>=1\.0/)
+  assert.equal(await runCli(['pkg:maven/a/b'], { sources, readPublished, cwd: tmpdir(), out: () => {}, err: () => {} }), 2)
+})

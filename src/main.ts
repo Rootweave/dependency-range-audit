@@ -4,11 +4,12 @@ import { join, resolve } from 'node:path'
 import { applyFixes } from './fix.js'
 import { toSarif } from './sarif.js'
 import { ecosystems } from './ecosystems.js'
-import { readManifest, type Declared, type Skipped } from './manifests.js'
+import { parsePackageUrl, readPublished, type PackageRef } from './published.js'
+import { readManifest, type ManifestEntries, type Declared, type Skipped } from './manifests.js'
 import { auditDeclared, type Report } from './run.js'
 import { onlineSources, type Sources } from './sources.js'
 
-const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [--skip-dev] [--ignore ID] [--python SPEC] [MANIFEST | DIRECTORY ...]
+const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [--skip-dev] [--ignore ID] [--python SPEC] [MANIFEST | DIRECTORY | PACKAGE-URL ...]
 
 Audits the version ranges declared in package.json, pyproject.toml, pip
 requirements files, Cargo.toml, composer.json, Gemfile, *.gemspec and MSBuild
@@ -16,7 +17,10 @@ project files (*.csproj, Directory.Packages.props) against OSV advisories. A DIR
 node_modules, virtual environments, site-packages, vendor, target, build,
 dist, bin, obj and hidden directories). Use -- before a manifest whose name
 starts with "-".
-Without arguments, uses the manifests in the current directory.
+Without arguments, uses the manifests in the current directory. A
+PACKAGE-URL (pkg:pypi/django@5.0, pkg:npm/express, pkg:cargo/tokio@1.40.0,
+pkg:composer/laravel/framework, pkg:gem/rails) audits the dependencies that
+release declares (its newest one without @VERSION).
 Exit status: 0 if no range admits a known-vulnerable version, 1 if one does,
 2 on errors. --fix writes the suggested ranges into the manifests: only
 verified rewrites, and only edits after which the re-read manifest differs in
@@ -45,7 +49,7 @@ function printText (report: Report, out: (line: string) => void): void {
   for (const f of report.findings) {
     const { declared: d, audit: a } = f
     if (a.status === 'ok') continue
-    console.log(`${d.file}:${d.line} [${d.section}] ${d.text}`)
+    console.log(`${d.file}${d.line > 0 ? `:${d.line}` : ''} [${d.section}] ${d.text}`)
     if (d.note !== undefined) console.log(`  note: ${d.note}`)
     if (a.status === 'no-versions') {
       console.log(a.published === 0
@@ -116,6 +120,8 @@ export function findManifests (root: string, dir: string, limit = 10_000): strin
 
 export interface CliOptions {
   sources?: Sources
+  /** Reads the declarations of a published release (for package URL arguments); for tests. */
+  readPublished?: (ref: PackageRef) => Promise<ManifestEntries>
   /** The directory manifests are found in and relative paths are resolved against. */
   cwd?: string
   out?: (line: string) => void
@@ -183,6 +189,26 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   let unreadable = 0
   const unreadableFiles: Array<{ file: string, error: string }> = []
   for (const file of files) {
+    // A package URL: the declarations of a published release.
+    if (file.startsWith('pkg:')) {
+      const ref = parsePackageUrl(file)
+      if (ref === null) {
+        console.error(`${file}: not a package URL of a supported type (pypi, npm, cargo, composer, gem)`)
+        unreadable++
+        unreadableFiles.push({ file, error: 'not a package URL of a supported type' })
+        continue
+      }
+      try {
+        const entries = await (options.readPublished ?? readPublished)(ref)
+        declared.push(...entries.declared)
+        skipped.push(...entries.skipped)
+      } catch (error) {
+        console.error(`${file}: ${(error as Error).message}`)
+        unreadable++
+        unreadableFiles.push({ file, error: (error as Error).message.split('\n')[0] as string })
+      }
+      continue
+    }
     if (seen.has(at(file))) continue
     seen.add(at(file))
     try {

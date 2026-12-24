@@ -159,8 +159,15 @@ npx @rootweave/dependency-range-audit path/to/pyproject.toml requirements-dev.tx
 npx @rootweave/dependency-range-audit --json Cargo.toml > report.json
 npx @rootweave/dependency-range-audit --fix package.json
 npx @rootweave/dependency-range-audit .                                # the whole repository
+npx @rootweave/dependency-range-audit pkg:pypi/django@5.0               # what a published release declares
 npx @rootweave/dependency-range-audit --skip-dev --ignore CVE-2024-3651 .
 ```
+
+A package URL (`pkg:pypi/NAME`, `pkg:npm/NAME`, `pkg:cargo/NAME`,
+`pkg:composer/VENDOR/NAME`, `pkg:gem/NAME`, with `@VERSION` or for the
+newest release) audits the dependencies that release declares in its
+registry metadata: whether a library you depend on lets known-vulnerable
+versions of its own dependencies in.
 
 `--skip-dev` leaves out development sections (devDependencies, require-dev,
 dev-packages, Cargo dev-dependencies, development dependencies of gemspecs,

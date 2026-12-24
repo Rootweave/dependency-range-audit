@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Package URLs (`pkg:pypi/django@5.0`, npm, cargo, composer, gem) audit the
+  dependencies a published release declares.
+- The report says when the registry has no versions of a package.
+
 ## 0.3.0 (2026-12-24)
 
 - The platform versions a suggested lower bound would drop: Python

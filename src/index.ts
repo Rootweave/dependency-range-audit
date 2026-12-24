@@ -9,3 +9,4 @@ export { cratesIndexPath, cratesVersions, onlineSources, npmVersions, packagistV
 export { applyFixes, type FixResult } from './fix.js'
 export { toSarif } from './sarif.js'
 export { findManifests, runCli, type CliOptions } from './main.js'
+export { parsePackageUrl, readPublished, type PackageRef } from './published.js'
