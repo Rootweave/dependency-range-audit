@@ -32,7 +32,8 @@ function bySets (all: string[], supported: (requirement: string) => Set<string> 
   }
 }
 
-const NODE_MAJORS = Array.from({ length: 27 }, (_, i) => i + 4)
+// Even majors only: odd ones are short-lived releases that never become LTS, which projects rarely mean to support.
+const NODE_MAJORS = Array.from({ length: 27 }, (_, i) => i + 4).filter((m) => m % 2 === 0)
 
 export const node: Platform = {
   label: 'engines.node',

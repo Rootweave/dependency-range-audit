@@ -332,9 +332,9 @@ test('Python versions a raised lower bound would drop', async () => {
 
 test('platforms: Node.js, Rust and PHP versions a raised lower bound would drop', async () => {
   const { node, rust, php, python } = await import('../dist/platforms.js')
-  assert.deepEqual(node.dropped('>=18', ['>=20']), ['18', '19'])
+  assert.deepEqual(node.dropped('>=18', ['>=20']), ['18'])
   assert.deepEqual(node.dropped('^18 || ^20', ['^18.17.0 || >=20']), [])
-  assert.deepEqual(node.dropped('>=19', ['>=20.0.0-rc.1']), ['19'])
+  assert.deepEqual(node.dropped('>=18', ['>=20.0.0-rc.1']), ['18'])
   assert.deepEqual(rust.dropped('1.65', ['1.71']), ['1.65 to 1.70'])
   assert.deepEqual(rust.dropped('1.70', ['1.71', '1.75']), ['1.70'])
   assert.deepEqual(rust.dropped('1.75', ['1.71']), [])

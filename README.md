@@ -171,7 +171,8 @@ supports. The report gives each suggested release's requirement and the
 platform versions it would drop, compared with the project's own:
 Requires-Python against `requires-python` (or Poetry's `python`
 dependency; for requirements files and Pipfiles, give it with
-`--python ">=3.8"`), `engines.node` against the package's `engines.node`,
+`--python ">=3.8"`), `engines.node` against the package's `engines.node`
+(even, LTS-line majors only),
 `rust-version` against the crate's (or workspace's) `rust-version`, and the
 PHP requirement against `require.php`:
 
