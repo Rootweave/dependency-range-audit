@@ -88,7 +88,8 @@ export async function readPublished (ref: PackageRef, fetchFn: typeof fetch = fe
     return out
   }
   if (ref.type === 'npm') {
-    const name = ref.name.startsWith('@') ? '@' + encodeURIComponent(ref.name.slice(1)) : encodeURIComponent(ref.name)
+    // The name is a valid npm name (parsePackageUrl checks it); a scope's slash stays literal, as the registry wants.
+    const name = ref.name.split('/').map(encodeURIComponent).join('/')
     const data = await get(`https://registry.npmjs.org/${name}/${encodeURIComponent(ref.version ?? 'latest')}`, fetchFn)
     if (!isObject(data)) throw new SourceError('unexpected npm registry response')
     const pick = (k: string): Record<string, unknown> => (isObject(data[k]) ? data[k] as Record<string, unknown> : {})
