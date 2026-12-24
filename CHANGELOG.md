@@ -1,12 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-24)
 
 - The platform versions a suggested lower bound would drop: Python
   (requires-python, Poetry's python, or `--python`), Node.js (engines.node),
   Rust (rust-version) and PHP (require.php).
 - JSON output: `requiresPython` is now `platformRequirement`, with
   `platformsDropped`.
+- A raised lower bound counts as dropping a platform version only if no
+  release it admits supports that version; Node.js is compared by its even
+  (LTS-line) majors.
 
 ## 0.2.0 (2026-12-24)
 
