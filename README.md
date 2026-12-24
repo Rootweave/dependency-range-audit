@@ -214,7 +214,7 @@ counted as skipped, with the reason in `--json`; a Cargo path or git
 dependency that also has a `version` is audited by that version (what the
 published crate depends on), with a note.
 
-The `--json` output is described in [docs/json-output.md](docs/json-output.md).
+The `--json` output is described in [docs/json-output.md](https://github.com/Rootweave/dependency-range-audit/blob/main/docs/json-output.md).
 
 Exit status: 0 if no declared range admits a known-vulnerable version, 1 if
 one does, 2 for an unreadable manifest or a registry or OSV error.
