@@ -211,6 +211,28 @@ registries (pypi.org, registry.npmjs.org, index.crates.io,
 repo.packagist.org, rubygems.org, api.nuget.org) and to the OSV API
 (api.osv.dev); it needs network access.
 
+## As a library
+
+```js
+import { readManifest, auditDeclared, onlineSources, auditRange, pypi } from '@rootweave/dependency-range-audit'
+
+// A manifest's declarations, audited with the registries and OSV:
+const { declared, skipped } = readManifest('requests>=2.20\n', 'requirements.txt')
+const report = await auditDeclared(declared, skipped, onlineSources(), { ignore: [] })
+for (const f of report.findings) console.log(f.declared.text, f.audit.status, f.audit.safeFloor, f.suggestion)
+// requests>=2.20 raise-floor 2.33.0 requests>=2.33.0   (on 2026-12-24)
+
+// One range with your own versions and OSV records (no network):
+const audit = auditRange(pypi, 'pkg', '>=1.0,<3', [{ version: '1.0' }, { version: '1.2' }, { version: '2.0' }],
+  [{ id: 'X', affected: [{ package: { ecosystem: 'PyPI', name: 'pkg' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '1.2' }] }] }] }])
+console.log(audit.status, audit.safeFloor, audit.rewritten) // raise-floor 1.2 >=1.2,<3
+```
+
+The ecosystems are `pypi`, `poetry`, `npm`, `cargo`, `packagist`, `rubygems`
+and `nuget` (each with `admitted`, `raiseFloor`, `compare`, ...); readers for
+each manifest type (`readPyproject`, `readPackageJson`, ...), `applyFixes`,
+`toSarif` and `runCli` are exported too. Types are included.
+
 ## Behaviour
 
 ```
