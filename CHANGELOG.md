@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Hex (Elixir): `mix.exs` dependency tuples, Elixir's requirement syntax and
+  Hex's pre-release rule, hex.pm versions, rewrites (`~> 1.6.0 and >= 1.6.19`)
+  and `--fix`.
+
 ## 0.5.0 (2026-12-24)
 
 - Go modules: `go.mod` requirements (minimums), module proxy versions,

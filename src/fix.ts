@@ -45,6 +45,9 @@ function candidates (content: string, file: string, finding: Finding): Edit[] {
     for (const [from, to] of [[`"${range}"`, `"${next}"`], [`'${range}'`, `'${next}'`], [`>${range}<`, `>${next}<`]] as const) {
       for (const at of occurrences(content, from)) edits.push({ start: at, end: at + from.length, replacement: to })
     }
+  } else if (base === 'mix.exs') {
+    // The dependency tuple, anywhere on its line; verification finds the one of this dependency.
+    for (const at of occurrences(content, text)) edits.push({ start: at, end: at + text.length, replacement: suggestion })
   } else if (base === 'go.mod') {
     // "module version", in a require line or block (the path may be quoted, any spaces or tabs between);
     // verification finds the one of this requirement.

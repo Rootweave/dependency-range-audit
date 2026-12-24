@@ -37,7 +37,8 @@ Supported: PyPI (`pyproject.toml` including Poetry's
 `[tool.poetry]` dependencies, pip requirements files, `Pipfile`), npm
 (`package.json`), crates.io (`Cargo.toml`), Packagist
 (`composer.json`), RubyGems (`Gemfile`, `*.gemspec`), NuGet (`*.csproj`,
-`*.fsproj`, `*.vbproj`, `Directory.Packages.props`) and Go modules (`go.mod`).
+`*.fsproj`, `*.vbproj`, `Directory.Packages.props`), Go modules (`go.mod`)
+and, after 0.5.0, Hex (`mix.exs`).
 
 ## What is verified
 
@@ -77,6 +78,10 @@ Supported: PyPI (`pyproject.toml` including Poetry's
   pairs (`scripts/differential-go`). A go.mod requirement is a minimum
   (minimum version selection gives a build the highest required version),
   so its admitted versions are the required one and the releases above it.
+- Hex (Elixir) requirements (`src/hex`, ported from Elixir's `Version`):
+  requirement parsing, `Version.match?` with `allow_pre: false` (how Hex
+  resolves) and version order agree with Elixir 1.18.6 on 15,000 random
+  requirements (`scripts/differential-hex`).
 - OSV evaluation: for every published version of 11 packages (Django,
   requests, Jinja2, PyYAML, urllib3, Pillow, lodash, minimist, axios,
   express, ws; 1,697 versions) and 8 crates (tokio, hyper, openssl, time,
@@ -93,7 +98,8 @@ Supported: PyPI (`pyproject.toml` including Poetry's
   `2.1-beta.5`, the same as osv.dev too (OSV's Go records sometimes write
   release numbers with leading zeros, `19.03.9`, or no patch number before
   a pre-release; both are read as osv.dev reads them, and versions that are
-  still not Go versions, such as `1.0.25.1`, make the advisory unevaluated)
+  still not Go versions, such as `1.0.25.1`, make the advisory unevaluated);
+  for 8 Hex packages (plug, phoenix, ecto, earmark, ...), 3,741 of 3,741
   (`scripts/compare-osv-api`, 2026-12-23).
 - A first run on real declarations (`scripts/corpus`, 2026-12-23): the
   `Requires-Dist` of the 300 most downloaded PyPI projects (2,436 ranges),
@@ -218,7 +224,9 @@ optionalDependencies, peerDependencies; `npm:` aliases), `pyproject.toml`
 and groups), pip requirements files (`*.txt`, `*.in`), `Pipfile` (every
 package category),
 `go.mod` (require lines and blocks, indirect ones included; replaced modules
-are skipped), `Cargo.toml` (dependencies, dev- and build-dependencies, `[target.*]`
+are skipped), `mix.exs` (dependency tuples on one line; `only:` groups go into
+the section; path, git, umbrella and private-repository dependencies are
+skipped), `Cargo.toml` (dependencies, dev- and build-dependencies, `[target.*]`
 sections, `[workspace.dependencies]`, renamed packages), `composer.json`
 (require, require-dev; platform packages such as `php` and `ext-*` are
 skipped), `Gemfile` and `*.gemspec`, and MSBuild project files and
@@ -256,7 +264,7 @@ as annotations on the manifest lines:
 
 The tool sends package names (not versions or file contents) to the
 registries (pypi.org, registry.npmjs.org, index.crates.io,
-repo.packagist.org, rubygems.org, api.nuget.org, proxy.golang.org) and to the OSV API
+repo.packagist.org, rubygems.org, api.nuget.org, proxy.golang.org, hex.pm) and to the OSV API
 (api.osv.dev); it needs network access.
 
 ## As a library
@@ -277,7 +285,7 @@ console.log(audit.status, audit.safeFloor, audit.rewritten) // raise-floor 1.2 >
 ```
 
 The ecosystems are `pypi`, `poetry`, `npm`, `cargo`, `packagist`, `rubygems`,
-`nuget` and `golang` (each with `admitted`, `raiseFloor`, `compare`, ...); readers for
+`nuget`, `golang` and `hex` (each with `admitted`, `raiseFloor`, `compare`, ...); readers for
 each manifest type (`readPyproject`, `readPackageJson`, ...), `applyFixes`,
 `toSarif` and `runCli` are exported too. Types are included.
 

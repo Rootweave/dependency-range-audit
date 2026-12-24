@@ -382,3 +382,17 @@ test('review 10: Go versions OSV writes oddly, excluded and retracted versions',
   const retracted = goRetractions('module m\nretract v1.2.0 // broken\nretract (\n\t[v1.4.0, v1.4.9]\n)\n', compareGoVersions)
   assert.deepEqual(goVersions('v1.2.0\nv1.3.0\nv1.4.2\n', retracted).map((v) => [v.version, v.yanked === true]), [['v1.2.0', true], ['v1.3.0', false], ['v1.4.2', true]])
 })
+
+test('Hex: Elixir requirements, rewrites in Elixir syntax', async () => {
+  const { hex } = await import('../dist/index.js')
+  const versions = pub('1.4.0', '1.6.0', '1.6.18', '1.6.19', '1.7.0', '2.0.0', '1.7.0-rc.1')
+  const records = [{ id: 'A', affected: [{ package: { ecosystem: 'Hex', name: 'p' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.6.19' }] }] }] }]
+  const floor = (range) => auditRange(hex, 'p', range, versions, records)
+  assert.deepEqual(floor('~> 1.4').admitted, ['1.4.0', '1.6.0', '1.6.18', '1.6.19', '1.7.0'])
+  assert.equal(floor('~> 1.6.0').rewritten, '~> 1.6.0 and >= 1.6.19')
+  assert.equal(floor('~> 1.4').rewritten, '~> 1.4 and >= 1.6.19')
+  assert.equal(floor('>= 1.0.0').rewritten, '>= 1.6.19')
+  assert.equal(floor('~> 1.4 or ~> 2.0').rewritten, '~> 1.4 and >= 1.6.19 or ~> 2.0')
+  const minor = [{ id: 'B', affected: [{ package: { ecosystem: 'Hex', name: 'p' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.7.0' }] }] }] }]
+  assert.equal(auditRange(hex, 'p', '~> 1.4', versions, minor).rewritten, '~> 1.7')
+})

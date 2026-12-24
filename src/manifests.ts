@@ -9,7 +9,7 @@ import { parseGemComparator } from './rubygems/requirement.js'
 import { isValidGoVersion } from './golang/semver.js'
 
 export interface Declared {
-  ecosystem: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet' | 'Go'
+  ecosystem: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet' | 'Go' | 'Hex'
   /** The registry name. */
   name: string
   /** The range in the ecosystem's syntax ("" for any version). */
@@ -857,20 +857,60 @@ export function readGoMod (content: string, file: string): ManifestEntries {
   return out
 }
 
+/**
+ * mix.exs: dependency tuples written on one line, {:name, "requirement", options}. Dependencies from git, a path or
+ * another repository (organization:, repo:) are skipped; hex: :other names the package; only: [...] goes into the
+ * section ("deps (only dev, test)").
+ */
+export function readMixExs (content: string, file: string): ManifestEntries {
+  const out: ManifestEntries = { declared: [], skipped: [] }
+  content.split(/\r?\n/).forEach((raw, i) => {
+    const line = i + 1
+    const code = raw.replace(/#.*$/, '')
+    for (const m of code.matchAll(/\{\s*:([a-z_][a-z0-9_]*)\s*,\s*("[^"]*"|[a-z_]+:)([^{}]*)\}/g)) {
+      const atom = m[1] as string
+      const tuple = m[0] as string
+      const second = m[2] as string
+      const rest = second.endsWith(':') ? `${second}${m[3] as string}` : m[3] as string
+      const only = /\bonly:\s*(\[[^\]]*\]|:\w+)/.exec(rest)
+      const groups = only === null ? [] : [...(only[1] as string).matchAll(/:(\w+)/g)].map((g) => g[1] as string)
+      const section = groups.length > 0 ? `deps (only ${groups.join(', ')})` : 'deps'
+      const skip = (reason: string): void => { out.skipped.push({ file, section, line, text: tuple, reason }) }
+      if (/\b(path|git|github|in_umbrella|organization|repo):/.test(rest)) { skip('not from hex.pm (path, git, umbrella or another repository)'); continue }
+      if (!second.startsWith('"')) { skip('no version requirement'); continue }
+      const range = second.slice(1, -1)
+      if (!ecosystems.Hex.isValidRange(range)) { skip('not a Hex version requirement'); continue }
+      const hexName = /\bhex:\s*:([a-z_][a-z0-9_]*)/.exec(rest)
+      out.declared.push({
+        ecosystem: 'Hex',
+        name: hexName !== null ? hexName[1] as string : atom,
+        range,
+        file,
+        section,
+        line,
+        text: tuple,
+        withRange: (r) => tuple.replace(second, JSON.stringify(r))
+      })
+    }
+  })
+  return out
+}
+
 export function readManifest (content: string, file: string): ManifestEntries {
   const original = file.replace(/^.*[\\/]/, '')
   const lower = original.toLowerCase()
   // File names are matched without regard to case (as on case-insensitive file systems).
-  const canonical = ['package.json', 'pyproject.toml', 'Cargo.toml', 'composer.json', 'Pipfile', 'Gemfile', 'gems.rb', 'go.mod']
+  const canonical = ['package.json', 'pyproject.toml', 'Cargo.toml', 'composer.json', 'Pipfile', 'Gemfile', 'gems.rb', 'go.mod', 'mix.exs']
   const base = canonical.find((n) => n.toLowerCase() === lower) ?? original
   if (base === 'Cargo.toml') return readCargoToml(content, file)
   if (base === 'composer.json') return readComposerJson(content, file)
   if (base === 'Pipfile') return readPipfile(content, file)
   if (base === 'go.mod') return readGoMod(content, file)
+  if (base === 'mix.exs') return readMixExs(content, file)
   if (base === 'Gemfile' || base === 'gems.rb' || base.endsWith('.gemspec')) return readGemfile(content, file)
   if (/\.(cs|fs|vb)proj$|\.(props|targets)$/i.test(base)) return readMsbuild(content, file)
   if (base === 'package.json') return readPackageJson(content, file)
   if (base === 'pyproject.toml') return readPyproject(content, file)
   if (/\.(txt|in)$/i.test(base)) return readRequirementsTxt(content, file)
-  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml, Pipfile, go.mod, Cargo.toml, composer.json, Gemfile, *.gemspec, an MSBuild project file or a requirements .txt/.in file)`)
+  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml, Pipfile, go.mod, mix.exs, Cargo.toml, composer.json, Gemfile, *.gemspec, an MSBuild project file or a requirements .txt/.in file)`)
 }

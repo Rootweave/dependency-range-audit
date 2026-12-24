@@ -4,6 +4,7 @@ import { filterVersions, isPinned, matchesClause, namesPrerelease, parseSpecifie
 import { poetryToPep440 } from './pypi/poetry.js'
 import { node, php, python, rust, type Platform } from './platforms.js'
 import { compareGoVersions, isValidGoVersion, parseGoVersion } from './golang/semver.js'
+import { compareHexVersions, hexMatches, isValidHexVersion, parseHexRequirement, parseHexVersion } from './hex/version.js'
 import { compareParsed, compareVersions as comparePep440, isPrerelease, parseVersion, type Pep440Version } from './pypi/version.js'
 import { normalizeName as normalizePypiName } from './pypi/requirement.js'
 import { compareNuGet, isNuGetPrerelease, matchesFloat, nugetAdmits, parseNuGetRange, parseNuGetVersion, type NuGetRange } from './nuget/version.js'
@@ -41,7 +42,7 @@ export interface AuditContext {
 
 export interface Ecosystem {
   /** The OSV ecosystem name. */
-  osv: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet' | 'Go'
+  osv: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet' | 'Go' | 'Hex'
   normalizeName: (name: string) => string
   isValid: (version: string) => boolean
   compare: (a: string, b: string) => number
@@ -808,4 +809,78 @@ export const golang: Ecosystem = {
   }
 }
 
-export const ecosystems = { PyPI: pypi, npm, 'crates.io': cargo, Packagist: packagist, RubyGems: rubygems, NuGet: nuget, Go: golang } as const
+// --- Hex (Elixir) ---
+
+function hexRequirement (range: string): NonNullable<ReturnType<typeof parseHexRequirement>> {
+  const r = parseHexRequirement(range)
+  if (r === null) throw new Error(`invalid Hex requirement ${JSON.stringify(range)}`)
+  return r
+}
+
+function hexAdmitted (range: string, published: PublishedVersion[]): string[] {
+  const req = hexRequirement(range)
+  return sortAscending(hex, published.map((p) => p.version).filter((v) => isValidHexVersion(v) && hexMatches(req, v)))
+}
+
+function hexRaiseFloor (range: string, floor: string, published: PublishedVersion[]): string | null {
+  const f = parseHexVersion(floor)
+  if (f === null || f.pre.length > 0) return null
+  const original = hexRequirement(range)
+  // Versions to check on: the published ones and some around every number in the requirement and the floor.
+  const probe = new Set(published.map((p) => p.version).filter(isValidHexVersion))
+  for (const m of `${range} ${floor}`.matchAll(/(\d+)\.(\d+)(?:\.(\d+))?/g)) {
+    const [M, mi, p] = [BigInt(m[1] as string), BigInt(m[2] as string), BigInt(m[3] ?? '0')]
+    for (const [a, b, c] of [[M, mi, p], [M, mi, p + 1n], [M, mi + 1n, 0n], [M + 1n, 0n, 0n], [M, mi, p > 0n ? p - 1n : 0n], [M, mi > 0n ? mi - 1n : 0n, 9n]]) {
+      probe.add(`${a}.${b}.${c}`)
+      probe.add(`${a}.${b}.${c}-rc.1`)
+    }
+  }
+  const ok = (candidate: string): boolean => {
+    const req = parseHexRequirement(candidate)
+    if (req === null) return false
+    return [...probe].every((v) => hexMatches(req, v) === (hexMatches(original, v) && compareHexVersions(v, floor) >= 0))
+  }
+  const kept: string[] = []
+  for (const alt of range.split(/\s+or\s+/).map((a) => a.trim())) {
+    const altReq = parseHexRequirement(alt)
+    if (altReq === null) return null
+    if (![...probe].some((v) => compareHexVersions(v, floor) >= 0 && hexMatches(altReq, v))) continue
+    const candidates = [alt]
+    const tilde = /^~>\s*(\d+)\.(\d+)$/.exec(alt)
+    if (tilde !== null && f.patch === 0n && BigInt(tilde[1] as string) === f.major) candidates.push(`~> ${f.major}.${f.minor}`)
+    const lower = /^>=?\s*\S+/.exec(alt)
+    if (lower !== null) candidates.push(`>= ${floor}` + alt.slice(lower[0].length))
+    candidates.push(`${alt} and >= ${floor}`)
+    const altOriginal = altReq
+    const found = candidates.find((c) => {
+      const req = parseHexRequirement(c)
+      return req !== null && [...probe].every((v) => hexMatches(req, v) === (hexMatches(altOriginal, v) && compareHexVersions(v, floor) >= 0))
+    })
+    if (found === undefined) return null
+    kept.push(found)
+  }
+  if (kept.length === 0) return null
+  const candidate = kept.join(' or ')
+  if (!ok(candidate)) return null
+  const expected = hexAdmitted(range, published).filter((v) => compareHexVersions(v, floor) >= 0)
+  return sameList(hexAdmitted(candidate, published), expected) ? candidate : null
+}
+
+export const hex: Ecosystem = {
+  osv: 'Hex',
+  normalizeName: (name) => name,
+  isValid: isValidHexVersion,
+  compare: compareHexVersions,
+  same: (a, b) => isValidHexVersion(a) && isValidHexVersion(b) && compareHexVersions(a, b) === 0,
+  isPrerelease: (v) => (parseHexVersion(v)?.pre.length ?? 0) > 0,
+  isValidRange: (range) => parseHexRequirement(range) !== null,
+  series: (v) => {
+    const p = parseHexVersion(v)
+    return p === null ? v : `${p.major}.${p.minor}`
+  },
+  admitted: hexAdmitted,
+  raiseFloor: hexRaiseFloor,
+  alternatives: (range) => range.split(/\s+or\s+/).map((a) => a.trim())
+}
+
+export const ecosystems = { PyPI: pypi, npm, 'crates.io': cargo, Packagist: packagist, RubyGems: rubygems, NuGet: nuget, Go: golang, Hex: hex } as const

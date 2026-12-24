@@ -8,7 +8,7 @@ export interface Sources {
   advisories: (ecosystem: Ecosystem, name: string) => Promise<OsvRecord[]>
 }
 
-export type Ecosystem = 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet' | 'Go'
+export type Ecosystem = 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet' | 'Go' | 'Hex'
 
 export class SourceError extends Error {
   override name = 'SourceError'
@@ -172,6 +172,14 @@ export function goRetractions (mod: string, compare: (a: string, b: string) => n
   })
 }
 
+/** hex.pm's package API: the releases; retired releases (still installable) are marked as such. */
+export function hexVersions (data: unknown): PublishedVersion[] {
+  if (!isObject(data) || !Array.isArray(data.releases)) throw new SourceError('unexpected hex.pm response')
+  const retired = isObject(data.retirements) ? data.retirements : {}
+  return data.releases.filter((r): r is Record<string, unknown> => isObject(r) && typeof r.version === 'string')
+    .map((r) => ({ version: r.version as string, ...(r.version as string in retired ? { deprecated: true } : {}) }))
+}
+
 /** The crates.io sparse index: one JSON object per line, with `vers` and `yanked`. */
 export function cratesVersions (text: string): PublishedVersion[] {
   const out: PublishedVersion[] = []
@@ -202,6 +210,7 @@ export interface OnlineOptions {
   rubygems?: string
   nuget?: string
   goProxy?: string
+  hexApi?: string
 }
 
 export function onlineSources (options: OnlineOptions = {}): Sources {
@@ -214,6 +223,7 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
   const rubygemsApi = options.rubygems ?? 'https://rubygems.org'
   const nugetApi = options.nuget ?? 'https://api.nuget.org/v3-flatcontainer'
   const goProxy = options.goProxy ?? 'https://proxy.golang.org'
+  const hexApi = options.hexApi ?? 'https://hex.pm/api'
   const versionCache = new Map<string, Promise<PublishedVersion[]>>()
   const advisoryCache = new Map<string, Promise<OsvRecord[]>>()
   return {
@@ -221,7 +231,9 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
       const key = `${ecosystem}\0${name}`
       let p = versionCache.get(key)
       if (p === undefined) {
-        p = ecosystem === 'Go'
+        p = ecosystem === 'Hex'
+          ? getJson(fetchFn, `${hexApi}/packages/${encodeURIComponent(name)}`, {}, null).then((d) => (d === null ? [] : hexVersions(d)))
+          : ecosystem === 'Go'
           ? (async () => {
               const base = `${goProxy}/${goEscape(name).split('/').map(encodeURIComponent).join('/')}/@v`
               const list = await getText(fetchFn, `${base}/list`)

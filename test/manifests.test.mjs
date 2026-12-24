@@ -308,3 +308,17 @@ test('review 10: go.mod excludes, shorthand versions, module path checks, the in
   ])
   assert.deepEqual(skipped.map((s) => s.reason), ['not a module path'])
 })
+
+test('mix.exs', async () => {
+  const { readMixExs } = await import('../dist/index.js')
+  const { declared, skipped } = readMixExs([
+    'defp deps do', '  [', '    {:plug, "~> 1.14"},', '    {:earmark, "~> 1.4", only: :dev}, {:jason, ">= 1.0.0"}',
+    '    {:my_dep, "~> 2.0", hex: :real_name},', '    {:local, path: "../local"},', '    {:private, "~> 1.0", organization: "acme"},',
+    '    # {:commented, "~> 1.0"}', '  ]', 'end'
+  ].join('\n'), 'mix.exs')
+  assert.deepEqual(declared.map((d) => [d.section, d.name, d.range, d.line]), [
+    ['deps', 'plug', '~> 1.14', 3], ['deps (only dev)', 'earmark', '~> 1.4', 4], ['deps', 'jason', '>= 1.0.0', 4], ['deps', 'real_name', '~> 2.0', 5]
+  ])
+  assert.equal(declared[1].withRange('~> 1.4 and >= 1.4.1'), '{:earmark, "~> 1.4 and >= 1.4.1", only: :dev}')
+  assert.equal(skipped.length, 2)
+})
