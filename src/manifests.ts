@@ -783,7 +783,7 @@ function canonicalGo (v: string): string {
   return m === null ? v : `v${m[1] as string}.${m[2] ?? '0'}.0`
 }
 
-export function readGoMod (content: string, file: string): ManifestEntries {
+export function readGoMod (content: string, file: string, options: { asDependency?: boolean } = {}): ManifestEntries {
   const out: ManifestEntries = { declared: [], skipped: [] }
   const lines = content.split(/\r?\n/)
   const code = (l: string): string => {
@@ -830,7 +830,7 @@ export function readGoMod (content: string, file: string): ManifestEntries {
   for (const r of requires) {
     const section = r.indirect ? 'require (indirect)' : 'require'
     const text = `${r.module} ${r.version}`
-    const rep = replaced.get(r.module)
+    const rep = options.asDependency === true ? undefined : replaced.get(r.module)
     if (rep !== undefined && (rep === null || rep === r.version)) {
       out.skipped.push({ file, section, line: r.line, text, reason: 'replaced by a replace directive' })
       continue
@@ -841,7 +841,7 @@ export function readGoMod (content: string, file: string): ManifestEntries {
       out.skipped.push({ file, section, line: r.line, text, reason: 'not a module path' })
       continue
     }
-    const ex = excluded.get(r.module)
+    const ex = options.asDependency === true ? undefined : excluded.get(r.module)
     out.declared.push({
       ecosystem: 'Go',
       name: r.module,
@@ -873,14 +873,22 @@ export function readMixExs (content: string, file: string): ManifestEntries {
       if (new RegExp(`^\\s*${TRIPLE.source}`).test(raw)) inHeredoc = false
       return ''
     }
-    const withoutComment = raw.replace(/#(?!\{).*$/, '')
+    // A comment starts at a "#" outside strings.
+    let quoteOpen = false
+    let cut = raw.length
+    for (let k = 0; k < raw.length; k++) {
+      const c = raw[k] as string
+      if (c === '"' && raw[k - 1] !== '\\') quoteOpen = !quoteOpen
+      else if (c === '#' && !quoteOpen) { cut = k; break }
+    }
+    const withoutComment = raw.slice(0, cut)
     if (new RegExp(`${TRIPLE.source}\\s*$`).test(withoutComment)) {
       inHeredoc = true
       return withoutComment.replace(new RegExp(`${TRIPLE.source}\\s*$`), '')
     }
     return withoutComment
   })
-  const handleTuple = (tuple: string, line: number, multiline: boolean): void => {
+  const handleTuple = (tuple: string, line: number): void => {
     const m = /^\{\s*:([a-z_][a-z0-9_]*)\s*,\s*(.*)\}$/.exec(tuple)
     if (m === null) {
       if (/^\{\s*:"/.test(tuple)) out.skipped.push({ file, section: 'deps', line, text: tuple, reason: 'not a plain dependency tuple' })
@@ -892,7 +900,8 @@ export function readMixExs (content: string, file: string): ManifestEntries {
     const rest = req === null ? body : body.slice(req[0].length)
     const only = /\bonly:\s*(\[[^\]]*\]|:\w+)/.exec(rest)
     const groups = only === null ? [] : [...(only[1] as string).matchAll(/:(\w+)/g)].map((g) => g[1] as string)
-    const section = groups.length > 0 ? `deps (only ${groups.join(', ')})` : 'deps'
+    // A dependency also for :prod is a runtime one.
+    const section = groups.length > 0 && !groups.includes('prod') ? `deps (only ${groups.join(', ')})` : 'deps'
     const skip = (reason: string): void => { out.skipped.push({ file, section, line, text: tuple, reason }) }
     if (/\b(path|git|github|in_umbrella|organization):/.test(rest) || (/\brepo:/.test(rest) && !/\brepo:\s*"hexpm"/.test(rest))) {
       skip('not from hex.pm (path, git, umbrella or another repository)')
@@ -905,6 +914,7 @@ export function readMixExs (content: string, file: string): ManifestEntries {
     }
     const range = req[1] as string
     if (!ecosystems.Hex.isValidRange(range)) { skip('not a Hex version requirement'); return }
+    if (/(^|\s)!/.test(range)) { skip('Hex does not accept != requirements'); return }
     const hexName = /\bhex:\s*(?::([a-z_][a-z0-9_]*)|"([a-z_][a-z0-9_]*)")/.exec(rest)
     const original = `"${range}"`
     out.declared.push({
@@ -915,8 +925,7 @@ export function readMixExs (content: string, file: string): ManifestEntries {
       section,
       line,
       text: tuple,
-      withRange: (r) => tuple.replace(original, JSON.stringify(r)),
-      ...(multiline ? { note: 'written over several lines (--fix leaves it to you)' } : {})
+      withRange: (r) => tuple.replace(original, JSON.stringify(r))
     })
   }
   for (let i = 0; i < code.length; i++) {
@@ -942,8 +951,15 @@ export function readMixExs (content: string, file: string): ManifestEntries {
         joined += ' ' + (code[next] as string).trim()
       }
       if (end < 0) break
-      handleTuple(joined.slice(at, end + 1).replace(/\s+/g, ' '), i + 1, next > i)
-      if (next > i) { i = next; break }
+      handleTuple(joined.slice(at, end + 1).replace(/\s+/g, ' '), i + 1)
+      if (next > i) {
+        // The rest of the tuple's last line is read next (another tuple may start there).
+        const lastLine = code[next] as string
+        const tail = joined.slice(end + 1)
+        code[next] = ' '.repeat(Math.max(0, lastLine.length - tail.trimStart().length)) + tail.trimStart()
+        i = next - 1
+        break
+      }
       at = text.indexOf('{:', end + 1)
     }
   }

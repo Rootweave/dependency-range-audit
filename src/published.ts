@@ -2,6 +2,7 @@
 // pkg:pypi/django@5.0 (a package URL) audits what that release declares.
 import { readComposerJson, readGoMod, readPackageJson, readRequirementList, type Declared, type ManifestEntries } from './manifests.js'
 import { cratesIndexPath, goEscape, SourceError } from './sources.js'
+import { compareNuGet, formatNuGet, isNuGetPrerelease, parseNuGetVersion } from './nuget/version.js'
 import { compareVersions as compareCargo, isValidVersion as isValidCargo } from './cargo/semver.js'
 import { parseStability } from './composer/constraint.js'
 import { normalizeComposer } from './composer/version.js'
@@ -19,7 +20,7 @@ const NAMES: Record<PackageRef['type'], RegExp> = {
   gem: /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
   nuget: /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/,
   golang: /^[A-Za-z0-9._~+-]+(\/[A-Za-z0-9._~+-]+)+$/,
-  hex: /^[a-z][a-z0-9_]*$/
+  hex: /^[a-z][a-z0-9_]*$/i
 }
 
 const decode = (s: string): string | null => {
@@ -54,16 +55,24 @@ export function parsePackageUrl (text: string): PackageRef | null {
   if (name === null || !NAMES[type as PackageRef['type']].test(name)) return null
   if (type === 'composer' && parts.length !== 2) return null
   if (type === 'npm' && parts.length === 2 && !(parts[0] as string).startsWith('@')) return null
-  return { type: type as PackageRef['type'], name, version }
+  // Hex names are case-insensitive (lowercase on hex.pm).
+  return { type: type as PackageRef['type'], name: type === 'hex' ? name.toLowerCase() : name, version }
 }
 
 const USER_AGENT = 'dependency-range-audit (https://github.com/Rootweave/dependency-range-audit)'
 
 async function get (url: string, fetchFn: typeof fetch, text = false): Promise<unknown> {
-  const response = await fetchFn(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' }, signal: AbortSignal.timeout(60_000) })
-  if (response.status === 404) throw new SourceError(`${url}: not found`)
-  if (!response.ok) throw new SourceError(`${url}: HTTP ${response.status}`)
-  return text ? await response.text() : await response.json()
+  // A few attempts for rate limits and server errors.
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetchFn(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' }, signal: AbortSignal.timeout(60_000) })
+    if (response.status === 404 || response.status === 410) throw new SourceError(`${url}: not found`)
+    if ((response.status === 429 || response.status >= 500) && attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt))
+      continue
+    }
+    if (!response.ok) throw new SourceError(`${url}: HTTP ${response.status}`)
+    return text ? await response.text() : await response.json()
+  }
 }
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -187,38 +196,55 @@ async function readNuget (ref: PackageRef, fetchFn: typeof fetch, label: (v: str
   let version = ref.version
   if (version === null) {
     const index = await get(`https://api.nuget.org/v3-flatcontainer/${encodeURIComponent(id)}/index.json`, fetchFn)
-    const versions = isObject(index) && Array.isArray(index.versions) ? index.versions.filter((v): v is string => typeof v === 'string' && !v.includes('-')) : []
-    version = versions.at(-1) ?? null
+    // The highest release (the index lists unlisted versions too, and its order is not documented).
+    const versions = (isObject(index) && Array.isArray(index.versions) ? index.versions : [])
+      .map((v) => (typeof v === 'string' ? parseNuGetVersion(v) : null)).filter((v): v is NonNullable<typeof v> => v !== null && !isNuGetPrerelease(v))
+      .sort(compareNuGet)
+    version = versions.length > 0 ? formatNuGet(versions[versions.length - 1] as NonNullable<ReturnType<typeof parseNuGetVersion>>) : null
     if (version === null) throw new SourceError(`${ref.name}: no release on NuGet`)
   }
-  const leaf = await get(`https://api.nuget.org/v3/registration5-semver1/${encodeURIComponent(id)}/${encodeURIComponent(version.toLowerCase())}.json`, fetchFn)
+  // NuGet's normalized form (4.0 -> 4.0.0), and the registration data that includes SemVer 2.0.0 releases.
+  const parsed = parseNuGetVersion(version)
+  if (parsed === null) throw new SourceError(`${ref.name}: ${version} is not a NuGet version`)
+  version = formatNuGet(parsed)
+  const leaf = await get(`https://api.nuget.org/v3/registration5-gz-semver2/${encodeURIComponent(id)}/${encodeURIComponent(version.toLowerCase())}.json`, fetchFn)
   const catalog = isObject(leaf) ? leaf.catalogEntry : undefined
   // The catalog entry is followed only on NuGet's own host.
   if (typeof catalog !== 'string' || !catalog.startsWith('https://api.nuget.org/')) throw new SourceError(`${ref.name}: unexpected NuGet registration data`)
   const entry = await get(catalog, fetchFn)
   const out: ManifestEntries = { declared: [], skipped: [] }
   const groups = isObject(entry) && Array.isArray(entry.dependencyGroups) ? entry.dependencyGroups as Array<Record<string, unknown>> : []
+  // A dependency listed for several target frameworks with the same range is audited once.
+  const merged = new Map<string, { id: string, range: string, frameworks: string[] }>()
   for (const g of groups) {
-    const section = typeof g.targetFramework === 'string' ? `dependencies (${g.targetFramework})` : 'dependencies'
     for (const d of Array.isArray(g.dependencies) ? g.dependencies as Array<Record<string, unknown>> : []) {
       if (typeof d.id !== 'string') continue
       const range = typeof d.range === 'string' && d.range.trim() !== '' ? d.range : '0.0.0'
-      out.declared.push({ ecosystem: 'NuGet', name: d.id, range, file: label(version), section, line: 0, text: `${d.id} ${range}`, withRange: (r) => `${String(d.id)} ${r}` })
+      const key = `${d.id.toLowerCase()} ${range}`
+      const entry = merged.get(key) ?? { id: d.id, range, frameworks: [] }
+      if (typeof g.targetFramework === 'string') entry.frameworks.push(g.targetFramework)
+      merged.set(key, entry)
     }
+  }
+  for (const { id: dep, range, frameworks } of merged.values()) {
+    const section = frameworks.length > 0 ? `dependencies (${frameworks.join(', ')})` : 'dependencies'
+    const shown = range === '0.0.0' ? `${dep} (any version)` : `${dep} ${range}`
+    out.declared.push({ ecosystem: 'NuGet', name: dep, range, file: label(version), section, line: 0, text: shown, withRange: (r) => `${dep} ${r}` })
   }
   return out
 }
 
 async function readGolang (ref: PackageRef, fetchFn: typeof fetch, label: (v: string) => string): Promise<ManifestEntries> {
   const base = `https://proxy.golang.org/${goEscape(ref.name).split('/').map(encodeURIComponent).join('/')}/@v`
-  let version = ref.version
-  if (version === null) {
-    const latest = await get(`${base.slice(0, -3)}/@latest`, fetchFn)
-    version = isObject(latest) && typeof latest.Version === 'string' ? latest.Version : null
-    if (version === null) throw new SourceError(`${ref.name}: no version on the module proxy`)
-  }
-  const mod = await get(`${base}/${encodeURIComponent(version)}.mod`, fetchFn, true) as string
-  const out = readGoMod(mod, label(version))
+  // The proxy resolves a version, a version without "v" or a commit through .info (@latest without one).
+  // A version written without its "v" (1.9.1) gets one; commits are passed on as they are.
+  const query = ref.version === null ? null : goEscape(/^\d+\.\d+\.\d+/.test(ref.version) ? `v${ref.version}` : ref.version)
+  const info = await get(query === null ? `${base.slice(0, -3)}/@latest` : `${base}/${encodeURIComponent(query)}.info`, fetchFn)
+  const version = isObject(info) && typeof info.Version === 'string' ? info.Version : null
+  if (version === null) throw new SourceError(`${ref.name}: no such version on the module proxy`)
+  const mod = await get(`${base}/${encodeURIComponent(goEscape(version))}.mod`, fetchFn, true) as string
+  // In a module used as a dependency, Go ignores its replace and exclude directives.
+  const out = readGoMod(mod, label(version), { asDependency: true })
   for (const d of out.declared) d.line = 0
   for (const sk of out.skipped) sk.line = 0
   return out

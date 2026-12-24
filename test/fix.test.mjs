@@ -113,3 +113,9 @@ test('go.mod: single-line and block requirements; a comment with the same text i
   const r = applyFixes(content, 'go.mod', report.findings)
   assert.equal(r.content, 'module x\n\n// was: example.com/m v1.0.0\nrequire example.com/m v2.0.0\nrequire (\n\texample.com/n v2.0.0 // indirect\n)\n')
 })
+
+test('mix.exs: aligned and multi-line tuples', async () => {
+  const content = 'defp deps do\n  [\n    {:pkg,   ">= 1.0.0"},\n    {:other,\n     ">= 1.0.0", only: :test}\n  ]\nend\n'
+  const r = await fix(content, 'mix.exs')
+  assert.equal(r.content, 'defp deps do\n  [\n    {:pkg,   ">= 2.0.0"},\n    {:other,\n     ">= 2.0.0", only: :test}\n  ]\nend\n')
+})

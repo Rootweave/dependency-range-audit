@@ -826,7 +826,7 @@ function hexAdmitted (range: string, published: PublishedVersion[]): string[] {
 
 function hexRaiseFloor (range: string, floor: string, published: PublishedVersion[]): string | null {
   const f = parseHexVersion(floor)
-  if (f === null || f.pre.length > 0) return null
+  if (f === null) return null
   const original = hexRequirement(range)
   // Versions to check on: the published ones and some around every number in the requirement and the floor.
   const probe = new Set(published.map((p) => p.version).filter(isValidHexVersion))

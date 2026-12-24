@@ -3,7 +3,10 @@
 ## Unreleased
 
 - Package URLs for NuGet, Go modules and Hex (`pkg:nuget/...`,
-  `pkg:golang/...`, `pkg:hex/...`).
+  `pkg:golang/...` with a version, a version without "v" or a commit,
+  `pkg:hex/...`); NuGet SemVer 2.0.0 releases; retries for registry reads.
+- mix.exs: `--fix` for aligned and multi-line tuples; `deps/` and `_build/`
+  are skipped only next to a mix.exs.
 - Hex (Elixir): `mix.exs` dependency tuples (multi-line ones too), Elixir's
   requirement syntax as Hex's resolver uses it (pre-releases included), hex.pm
   versions (waiting for its rate limit), rewrites (`~> 1.6.0 and >= 1.6.19`)

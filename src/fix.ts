@@ -46,8 +46,10 @@ function candidates (content: string, file: string, finding: Finding): Edit[] {
       for (const at of occurrences(content, from)) edits.push({ start: at, end: at + from.length, replacement: to })
     }
   } else if (base === 'mix.exs') {
-    // The dependency tuple, anywhere on its line; verification finds the one of this dependency.
-    for (const at of occurrences(content, text)) edits.push({ start: at, end: at + text.length, replacement: suggestion })
+    // The requirement string (tuples may be aligned or span lines); verification finds the one of this dependency.
+    const from = JSON.stringify(finding.declared.range)
+    const to = JSON.stringify(finding.audit.rewritten as string)
+    for (const at of occurrences(content, from)) edits.push({ start: at, end: at + from.length, replacement: to })
   } else if (base === 'go.mod') {
     // "module version", in a require line or block (the path may be quoted, any spaces or tabs between);
     // verification finds the one of this requirement.

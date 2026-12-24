@@ -179,19 +179,20 @@ test('package URLs for NuGet, Go and Hex', async () => {
     return body === undefined ? { ok: false, status: 404 } : { ok: true, status: 200, json: async () => body, text: async () => body }
   }
   const nuget = await readPublished({ type: 'nuget', name: 'Lib', version: '1.0.0' }, routes({
-    'https://api.nuget.org/v3/registration5-semver1/lib/1.0.0.json': { catalogEntry: 'https://api.nuget.org/v3/catalog0/data/x.json' },
+    'https://api.nuget.org/v3/registration5-gz-semver2/lib/1.0.0.json': { catalogEntry: 'https://api.nuget.org/v3/catalog0/data/x.json' },
     'https://api.nuget.org/v3/catalog0/data/x.json': { dependencyGroups: [{ targetFramework: 'net8.0', dependencies: [{ id: 'Dep', range: '[1.2.0, )' }] }] }
   }))
   assert.deepEqual(nuget.declared.map((d) => [d.section, d.name, d.range]), [['dependencies (net8.0)', 'Dep', '[1.2.0, )']])
   await assert.rejects(readPublished({ type: 'nuget', name: 'Lib', version: '1.0.0' }, routes({
-    'https://api.nuget.org/v3/registration5-semver1/lib/1.0.0.json': { catalogEntry: 'https://example.com/x.json' }
+    'https://api.nuget.org/v3/registration5-gz-semver2/lib/1.0.0.json': { catalogEntry: 'https://example.com/x.json' }
   })), /unexpected NuGet registration data/)
   const hexRel = await readPublished({ type: 'hex', name: 'phoenix', version: '1.7.0' }, routes({
     'https://hex.pm/api/packages/phoenix/releases/1.7.0': { requirements: { jason: { requirement: '~> 1.0', optional: true }, plug: { requirement: '~> 1.14', optional: false } } }
   }))
   assert.deepEqual(hexRel.declared.map((d) => [d.section, d.name, d.range]), [['requirements (optional)', 'jason', '~> 1.0'], ['requirements', 'plug', '~> 1.14']])
-  const go = await readPublished({ type: 'golang', name: 'example.com/m', version: 'v1.0.0' }, routes({
-    'https://proxy.golang.org/example.com/m/@v/v1.0.0.mod': 'module example.com/m\n\nrequire example.com/dep v1.2.0\n'
+  const go = await readPublished({ type: 'golang', name: 'example.com/m', version: '1.0.0' }, routes({
+    'https://proxy.golang.org/example.com/m/@v/v1.0.0.info': { Version: 'v1.0.0' },
+    'https://proxy.golang.org/example.com/m/@v/v1.0.0.mod': 'module example.com/m\n\nrequire example.com/dep v1.2.0\n\nreplace example.com/dep => ../dep\n'
   }))
   assert.deepEqual(go.declared.map((d) => [d.file, d.name, d.range, d.line]), [['pkg:golang/example.com/m@v1.0.0', 'example.com/dep', 'v1.2.0', 0]])
 })

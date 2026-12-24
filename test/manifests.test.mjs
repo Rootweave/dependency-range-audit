@@ -335,7 +335,16 @@ test('review 11: mix.exs multi-line tuples, heredocs, attributes, repo: "hexpm",
     '  ]', 'end'
   ].join('\n'), 'mix.exs')
   assert.deepEqual(declared.map((d) => [d.name, d.range, d.line, d.note]), [
-    ['phoenix', '~> 1.6.0', 6, 'written over several lines (--fix leaves it to you)'], ['b', '~> 1.0', 10, undefined], ['real_c', '~> 2.0', 11, undefined]
+    ['phoenix', '~> 1.6.0', 6, undefined], ['b', '~> 1.0', 10, undefined], ['real_c', '~> 2.0', 11, undefined]
   ])
   assert.deepEqual(skipped.map((s) => s.reason), ['the requirement is not a plain string (a module attribute, interpolation or sigil)'])
+})
+
+test('review 12: mix.exs tuples after a multi-line one, # in strings, only: [:dev, :prod], !=', async () => {
+  const { readMixExs } = await import('../dist/index.js')
+  const { declared, skipped } = readMixExs([
+    '[', '  {:a,', '   "~> 1.0"}, {:b, "~> 2.0"},', '  {:c, "~> 1.0", only: [:dev, :prod]}, {:d, "~> 1.0", app: "x#y"}, {:e, "~> 1.0"},', '  {:f, "!= 1.0.0"}', ']'
+  ].join('\n'), 'mix.exs')
+  assert.deepEqual(declared.map((d) => [d.name, d.section, d.line]), [['a', 'deps', 2], ['b', 'deps', 3], ['c', 'deps', 4], ['d', 'deps', 4], ['e', 'deps', 4]])
+  assert.deepEqual(skipped.map((s) => s.reason), ['Hex does not accept != requirements'])
 })
