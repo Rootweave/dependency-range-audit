@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-24)
 
 - Go modules: `go.mod` requirements (minimums), module proxy versions,
   retracted and excluded versions, GONOPROXY/GOPRIVATE, rewrites and `--fix`.
