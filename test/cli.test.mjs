@@ -141,3 +141,29 @@ test('package URLs: the declarations of a published release', async () => {
   assert.match(out.join('\n'), /pkg:pypi\/lib@1 \[Requires-Dist\] pkg>=1\.0/)
   assert.equal(await runCli(['pkg:maven/a/b'], { sources, readPublished, cwd: tmpdir(), out: () => {}, err: () => {} }), 2)
 })
+
+test('review 9: package URL parsing and published metadata', async () => {
+  const { parsePackageUrl, readPublished } = await import('../dist/index.js')
+  assert.deepEqual(parsePackageUrl('pkg:npm/@babel/core@7.0.0'), { type: 'npm', name: '@babel/core', version: '7.0.0' })
+  assert.deepEqual(parsePackageUrl('PKG://pypi/django/'), { type: 'pypi', name: 'django', version: null })
+  for (const bad of ['pkg:pypi/django@5.0%', 'pkg:npm/express@..', 'pkg:cargo/se%2F..%2Fsyn', 'pkg:cargo/..', 'pkg:npm/babel/core', 'pkg:composer/laravel', 'pkg:pypi/django?x=1']) {
+    assert.equal(parsePackageUrl(bad), null, bad)
+  }
+  const fake = (body) => async () => ({ ok: true, status: 200, json: async () => body, text: async () => body })
+  // npm: optional dependencies once, optional peers labelled, no line numbers.
+  const npmDoc = { version: '2.1.8', dependencies: { a: '^1.0.0', fsevents: '^1.2.7' }, optionalDependencies: { fsevents: '^1.2.7' }, peerDependencies: { p: '^1.0.0' }, peerDependenciesMeta: { p: { optional: true } } }
+  const n = await readPublished({ type: 'npm', name: 'chokidar', version: '2.1.8' }, fake(npmDoc))
+  assert.deepEqual(n.declared.map((d) => [d.section, d.name, d.line]), [['dependencies', 'a', 0], ['optionalDependencies', 'fsevents', 0], ['peerDependencies (optional)', 'p', 0]])
+  // cargo: the highest version, not the last line; dev dependencies skipped.
+  const index = [
+    { vers: '0.10.2', yanked: false, deps: [{ name: 'x', req: '^1', kind: 'normal' }] },
+    { vers: '0.8.8', yanked: false, deps: [{ name: 'y', req: '^1', kind: 'normal' }] },
+    { vers: '0.11.0-alpha', yanked: false, deps: [] }
+  ].map((l) => JSON.stringify(l)).join('\n')
+  const c = await readPublished({ type: 'cargo', name: 'rand', version: null }, fake(index))
+  assert.deepEqual(c.declared.map((d) => [d.file, d.name]), [['pkg:cargo/rand@0.10.2', 'x']])
+  // PyPI: no Requires-Dist is said, not silently empty.
+  const p = await readPublished({ type: 'pypi', name: 'flask', version: '0.12.2' }, fake({ info: { version: '0.12.2', requires_dist: null } }))
+  assert.equal(p.declared.length, 0)
+  assert.match(p.skipped[0].reason, /no dependency metadata/)
+})

@@ -2,22 +2,56 @@
 // pkg:pypi/django@5.0 (a package URL) audits what that release declares.
 import { readComposerJson, readPackageJson, readRequirementList, type Declared, type ManifestEntries } from './manifests.js'
 import { cratesIndexPath, SourceError } from './sources.js'
+import { compareVersions as compareCargo, isValidVersion as isValidCargo } from './cargo/semver.js'
+import { parseStability } from './composer/constraint.js'
+import { normalizeComposer } from './composer/version.js'
 
 export interface PackageRef { type: 'pypi' | 'npm' | 'cargo' | 'composer' | 'gem', name: string, version: string | null }
 
 const TYPES = new Set(['pypi', 'npm', 'cargo', 'composer', 'gem'])
 
-/** A package URL (pkg:TYPE/NAMESPACE/NAME@VERSION) of a supported type; qualifiers and subpaths are not allowed. */
+// Names as the registries accept them (also what keeps "..", "." and "/" out of the registry URLs).
+const NAMES: Record<PackageRef['type'], RegExp> = {
+  pypi: /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/,
+  npm: /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i,
+  cargo: /^[A-Za-z][A-Za-z0-9_-]*$/,
+  composer: /^[a-z0-9]([_.-]?[a-z0-9]+)*\/[a-z0-9](([_.]|-{1,2})?[a-z0-9]+)*$/i,
+  gem: /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+}
+
+const decode = (s: string): string | null => {
+  try { return decodeURIComponent(s) } catch { return null }
+}
+
+/**
+ * A package URL (pkg:TYPE/NAMESPACE/NAME@VERSION) of a supported type, as the purl specification parses it: the
+ * version after the last "@"; qualifiers and subpaths are not supported. null if it is not one, or names no package
+ * the registry could have.
+ */
 export function parsePackageUrl (text: string): PackageRef | null {
-  const m = /^pkg:([a-zA-Z][a-zA-Z0-9.+-]*)\/([^?#@]+)(?:@([^?#]+))?$/.exec(text)
-  if (m === null) return null
-  const type = (m[1] as string).toLowerCase()
+  const scheme = /^pkg:\/*/i.exec(text)
+  if (scheme === null || /[?#]/.test(text)) return null
+  let rest = text.slice(scheme[0].length).replace(/\/+$/, '')
+  const slash = rest.indexOf('/')
+  if (slash <= 0) return null
+  const type = rest.slice(0, slash).toLowerCase()
   if (!TYPES.has(type)) return null
-  const path = (m[2] as string).split('/').map((p) => decodeURIComponent(p))
-  if (path.some((p) => p === '')) return null
-  const name = type === 'npm' || type === 'composer' ? path.join('/') : path.length === 1 ? path[0] as string : null
-  if (name === null) return null
-  return { type: type as PackageRef['type'], name, version: m[3] === undefined ? null : decodeURIComponent(m[3]) }
+  rest = rest.slice(slash + 1)
+  let version: string | null = null
+  const at = rest.lastIndexOf('@')
+  if (at > 0) {
+    version = decode(rest.slice(at + 1))
+    rest = rest.slice(0, at)
+    if (version === null || version === '' || version === '.' || version === '..' || /[/\\]/.test(version)) return null
+  }
+  const path = rest.split('/').map(decode)
+  if (path.some((p) => p === null || p === '' || p === '.' || p === '..' || /[/\\]/.test(p as string))) return null
+  const parts = path as string[]
+  const name = type === 'npm' || type === 'composer' ? parts.join('/') : parts.length === 1 ? parts[0] as string : null
+  if (name === null || !NAMES[type as PackageRef['type']].test(name)) return null
+  if (type === 'composer' && parts.length !== 2) return null
+  if (type === 'npm' && parts.length === 2 && !(parts[0] as string).startsWith('@')) return null
+  return { type: type as PackageRef['type'], name, version }
 }
 
 const USER_AGENT = 'dependency-range-audit (https://github.com/Rootweave/dependency-range-audit)'
@@ -33,13 +67,16 @@ const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'obj
 
 /** The declarations of the release (its newest version if none is given), labelled with its package URL. */
 export async function readPublished (ref: PackageRef, fetchFn: typeof fetch = fetch): Promise<ManifestEntries> {
-  const label = (version: string): string => `pkg:${ref.type}/${ref.name}@${version}`
+  const label = (version: string): string => `pkg:${ref.type}/${ref.type === 'composer' ? ref.name.toLowerCase() : ref.name}@${version}`
   if (ref.type === 'pypi') {
     const data = await get(`https://pypi.org/pypi/${encodeURIComponent(ref.name)}${ref.version === null ? '' : '/' + encodeURIComponent(ref.version)}/json`, fetchFn)
     const info = isObject(data) && isObject(data.info) ? data.info : {}
     const version = typeof info.version === 'string' ? info.version : ref.version ?? '?'
     const requires = Array.isArray(info.requires_dist) ? info.requires_dist.filter((r): r is string => typeof r === 'string') : []
     const out = readRequirementList(requires, label(version), 'Requires-Dist')
+    if (!Array.isArray(info.requires_dist)) {
+      out.skipped.push({ file: label(version), section: 'Requires-Dist', line: 0, text: '(no Requires-Dist)', reason: 'PyPI has no dependency metadata for this release: it declares none, or its metadata is not in the JSON API (older uploads)' })
+    }
     // Dependencies of an extra are labelled with it (so that --skip-dev recognizes "dev", "test", ...).
     for (const d of out.declared) {
       const extra = d.marker == null ? null : /extra\s*==\s*["']([^"']+)["']/.exec(d.marker)
@@ -55,7 +92,18 @@ export async function readPublished (ref: PackageRef, fetchFn: typeof fetch = fe
     const data = await get(`https://registry.npmjs.org/${name}/${encodeURIComponent(ref.version ?? 'latest')}`, fetchFn)
     if (!isObject(data)) throw new SourceError('unexpected npm registry response')
     const pick = (k: string): Record<string, unknown> => (isObject(data[k]) ? data[k] as Record<string, unknown> : {})
-    return readPackageJson(JSON.stringify({ dependencies: pick('dependencies'), optionalDependencies: pick('optionalDependencies'), peerDependencies: pick('peerDependencies'), engines: pick('engines') }), label(typeof data.version === 'string' ? data.version : '?'))
+    // Published documents list optional dependencies under dependencies too.
+    const optional = pick('optionalDependencies')
+    const dependencies = Object.fromEntries(Object.entries(pick('dependencies')).filter(([k]) => !(k in optional)))
+    const out = readPackageJson(JSON.stringify({ dependencies, optionalDependencies: optional, peerDependencies: pick('peerDependencies'), engines: pick('engines') }), label(typeof data.version === 'string' ? data.version : '?'))
+    const peerMeta = pick('peerDependenciesMeta')
+    for (const d of out.declared) {
+      d.line = 0
+      const meta = peerMeta[d.text.slice(1, d.text.indexOf('":'))]
+      if (d.section === 'peerDependencies' && isObject(meta) && meta.optional === true) d.section = 'peerDependencies (optional)'
+    }
+    for (const sk of out.skipped) sk.line = 0
+    return out
   }
   if (ref.type === 'composer') {
     const data = await get(`https://repo.packagist.org/p2/${ref.name.toLowerCase().split('/').map(encodeURIComponent).join('/')}.json`, fetchFn)
@@ -69,27 +117,40 @@ export async function readPublished (ref: PackageRef, fetchFn: typeof fetch = fe
       for (const [k, v] of Object.entries(e)) { if (v === '__unset') delete current[k]; else current[k] = v }
       versions.push(current)
     }
-    const strip = (v: unknown): string => (typeof v === 'string' ? v.replace(/^v/, '') : '')
+    const norm = (v: unknown): string | null => {
+      if (typeof v !== 'string') return null
+      try { return normalizeComposer(v) } catch { return null }
+    }
+    const wanted = ref.version === null ? null : norm(ref.version)
+    // p2 lists releases newest first.
     const release = ref.version === null
-      ? versions.find((v) => typeof v.version === 'string' && !/(dev|alpha|beta|rc)/i.test(v.version))
-      : versions.find((v) => strip(v.version) === ref.version!.replace(/^v/, ''))
+      ? versions.find((v) => typeof v.version === 'string' && norm(v.version) !== null && parseStability(v.version) === 'stable')
+      : versions.find((v) => wanted !== null && norm(v.version) === wanted)
     if (release === undefined) throw new SourceError(`${ref.name}: no such release`)
-    return readComposerJson(JSON.stringify({ require: isObject(release.require) ? release.require : {} }), label(String(release.version)))
+    const out = readComposerJson(JSON.stringify({ require: isObject(release.require) ? release.require : {} }), label(String(release.version)))
+    for (const d of out.declared) d.line = 0
+    for (const sk of out.skipped) sk.line = 0
+    return out
   }
   if (ref.type === 'cargo') {
     const text = await get(`https://index.crates.io/${cratesIndexPath(ref.name).split('/').map(encodeURIComponent).join('/')}`, fetchFn, true) as string
     const lines = text.trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>)
+    // The newest release is the highest version (the index lists them in publication order).
+    const candidates = lines.filter((e) => e.yanked !== true && typeof e.vers === 'string' && isValidCargo(e.vers) && !e.vers.includes('-'))
     const release = ref.version === null
-      ? [...lines].reverse().find((e) => e.yanked !== true && typeof e.vers === 'string' && !e.vers.includes('-'))
+      ? candidates.sort((a, b) => compareCargo(a.vers as string, b.vers as string)).at(-1)
       : lines.find((e) => e.vers === ref.version)
     if (release === undefined) throw new SourceError(`${ref.name}: no such release`)
     const out: ManifestEntries = { declared: [], skipped: [] }
     for (const dep of Array.isArray(release.deps) ? release.deps as Array<Record<string, unknown>> : []) {
       if (typeof dep.name !== 'string' || typeof dep.req !== 'string') continue
       const crate = typeof dep.package === 'string' ? dep.package : dep.name
-      const section = dep.kind === 'dev' ? 'dev-dependencies' : dep.kind === 'build' ? 'build-dependencies' : 'dependencies'
+      const kind = dep.kind === 'dev' ? 'dev-dependencies' : dep.kind === 'build' ? 'build-dependencies' : 'dependencies'
+      const section = typeof dep.target === 'string' ? `target.${dep.target}.${kind}` : kind
+      const shown = `${dep.name} = ${JSON.stringify(dep.req)}${crate !== dep.name ? ` (package ${crate})` : ''}${dep.optional === true ? ' (optional)' : ''}`
+      if (dep.kind === 'dev') { out.skipped.push({ file: label(String(release.vers)), section, line: 0, text: shown, reason: 'a development dependency (not installed by the users of the crate)' }); continue }
       if (typeof dep.registry === 'string') { out.skipped.push({ file: label(String(release.vers)), section, line: 0, text: `${dep.name} = ${JSON.stringify(dep.req)}`, reason: 'not from crates.io' }); continue }
-      const d: Declared = { ecosystem: 'crates.io', name: crate, range: dep.req, file: label(String(release.vers)), section, line: 0, text: `${dep.name} = ${JSON.stringify(dep.req)}`, withRange: (r) => `${String(dep.name)} = ${JSON.stringify(r)}` }
+      const d: Declared = { ecosystem: 'crates.io', name: crate, range: dep.req, file: label(String(release.vers)), section, line: 0, text: shown, withRange: (r) => `${String(dep.name)} = ${JSON.stringify(r)}` }
       if (typeof release.rust_version === 'string') d.context = { projectPlatform: release.rust_version }
       out.declared.push(d)
     }
@@ -107,6 +168,7 @@ export async function readPublished (ref: PackageRef, fetchFn: typeof fetch = fe
     for (const dep of Array.isArray(list) ? list as Array<Record<string, unknown>> : []) {
       if (typeof dep.name !== 'string' || typeof dep.requirements !== 'string') continue
       const range = dep.requirements.split(',').map((r) => r.trim()).filter((r) => r !== '>= 0').join(', ')
+      if (kind === 'development') { out.skipped.push({ file: label(version), section: 'add_development_dependency', line: 0, text: `${dep.name} ${dep.requirements}`, reason: 'a development dependency (not installed by the users of the gem)' }); continue }
       out.declared.push({ ecosystem: 'RubyGems', name: dep.name, range, file: label(version), section: kind === 'runtime' ? 'add_dependency' : 'add_development_dependency', line: 0, text: `${dep.name} ${dep.requirements}`, withRange: (r) => `${String(dep.name)} ${r}` })
     }
   }

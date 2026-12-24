@@ -165,6 +165,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   // A directory argument stands for the manifests in its tree.
   for (let i = 0; i < files.length; i++) {
     const f = files[i] as string
+    if (/^pkg:/i.test(f)) continue
     let isDir = false
     try { isDir = statSync(at(f)).isDirectory() } catch {}
     if (isDir) {
@@ -190,12 +191,15 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   const unreadableFiles: Array<{ file: string, error: string }> = []
   for (const file of files) {
     // A package URL: the declarations of a published release.
-    if (file.startsWith('pkg:')) {
+    if (/^pkg:/i.test(file)) {
+      if (seen.has(file.toLowerCase())) continue
+      seen.add(file.toLowerCase())
+      if (fix) console.error(`${file}: --fix does not apply to package URLs`)
       const ref = parsePackageUrl(file)
       if (ref === null) {
-        console.error(`${file}: not a package URL of a supported type (pypi, npm, cargo, composer, gem)`)
+        console.error(`${file}: not a package URL of a supported type (pypi, npm, cargo, composer, gem) with a valid name`)
         unreadable++
-        unreadableFiles.push({ file, error: 'not a package URL of a supported type' })
+        unreadableFiles.push({ file, error: 'not a package URL of a supported type with a valid name' })
         continue
       }
       try {
