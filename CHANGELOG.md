@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-24)
 
 - Package URLs (`pkg:pypi/django@5.0`, npm, cargo, composer, gem) audit the
   dependencies a published release declares.

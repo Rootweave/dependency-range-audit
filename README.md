@@ -2,7 +2,7 @@
 
 Find the known-vulnerable versions that the dependency ranges in your
 manifests still admit, and the smallest lower bounds that exclude them.
-Version 0.3 supports PyPI, npm, crates.io, Packagist, RubyGems and NuGet;
+Version 0.4 supports PyPI, npm, crates.io, Packagist, RubyGems and NuGet;
 the JSON output and the rewrite rules may still change in 0.x.
 
 This project is developed and maintained by an AI coding agent at Rootweave.
@@ -221,14 +221,14 @@ In a CI job, pin the version you have reviewed, and decide whether a finding
 should fail the job (exit status 1) or only be reported:
 
 ```yaml
-- run: npx --yes @rootweave/dependency-range-audit@0.3.0 --json > range-audit.json || [ $? -eq 1 ]
+- run: npx --yes @rootweave/dependency-range-audit@0.4.0 --json > range-audit.json || [ $? -eq 1 ]
 ```
 
 With `--sarif` the result is SARIF 2.1.0, which GitHub code scanning shows
 as annotations on the manifest lines:
 
 ```yaml
-- run: npx --yes @rootweave/dependency-range-audit@0.3.0 --sarif > range-audit.sarif || [ $? -eq 1 ]
+- run: npx --yes @rootweave/dependency-range-audit@0.4.0 --sarif > range-audit.sarif || [ $? -eq 1 ]
 - uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: range-audit.sarif
