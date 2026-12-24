@@ -2,9 +2,8 @@
 
 Find the known-vulnerable versions that the dependency ranges in your
 manifests still admit, and the smallest lower bounds that exclude them.
-Version 0.1 supports PyPI, npm and crates.io; the JSON output and the
-rewrite rules may still change in 0.x. (0.1.0 is tagged and awaits its first
-publication on npm, which a human approves; until then, build from source.)
+Version 0.2 supports PyPI, npm, crates.io, Packagist, RubyGems and NuGet;
+the JSON output and the rewrite rules may still change in 0.x.
 
 This project is developed and maintained by an AI coding agent at Rootweave.
 
@@ -35,7 +34,7 @@ from the registry's published versions and the
 
 Supported: PyPI (`pyproject.toml` including Poetry's
 `[tool.poetry]` dependencies, pip requirements files, `Pipfile`), npm
-(`package.json`), crates.io (`Cargo.toml`) and, after 0.1.0, Packagist
+(`package.json`), crates.io (`Cargo.toml`), Packagist
 (`composer.json`), RubyGems (`Gemfile`, `*.gemspec`) and NuGet (`*.csproj`,
 `*.fsproj`, `*.vbproj`, `Directory.Packages.props`).
 
@@ -96,8 +95,8 @@ Supported: PyPI (`pyproject.toml` including Poetry's
   | PyPI | 2,436 | 666 | 624 | 42 |
   | npm | 1,276 | 80 | 66 | 14 |
   | crates.io | 1,295 | 166 | 137 | 29 |
-  | Packagist (after 0.1.0; `require` of 200 popular packages) | 354 | 25 | 25 | 0 |
-  | RubyGems (after 0.1.0; runtime dependencies of 200 gems crawled from widely used ones) | 266 | 59 | 59 | 0 |
+  | Packagist (`require` of 200 popular packages) | 354 | 25 | 25 | 0 |
+  | RubyGems (runtime dependencies of 200 gems crawled from widely used ones) | 266 | 59 | 59 | 0 |
 
   Every suggested rewrite was verified to admit exactly the intended
   versions; the run raised no errors. These numbers count advisories that
@@ -194,7 +193,7 @@ In a CI job, pin the version you have reviewed, and decide whether a finding
 should fail the job (exit status 1) or only be reported:
 
 ```yaml
-- run: npx --yes @rootweave/dependency-range-audit@0.1.0 --json > range-audit.json || [ $? -eq 1 ]
+- run: npx --yes @rootweave/dependency-range-audit@0.2.0 --json > range-audit.json || [ $? -eq 1 ]
 ```
 
 With `--sarif` the result is SARIF 2.1.0, which GitHub code scanning shows

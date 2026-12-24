@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-24)
 
 - Ranges with alternatives (npm, Composer, Poetry): each alternative raised
   to its own safe lower bound, as an additional suggestion.
