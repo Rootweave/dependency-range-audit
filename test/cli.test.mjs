@@ -120,5 +120,6 @@ test('--python for requirements files', async () => {
   const out = []
   await runCli(['--python', '>=3.8', 'requirements.txt'], { sources: py, cwd, out: (l) => out.push(l), err: () => {} })
   assert.match(out.join('\n'), /smallest safe lower bound: 2\.0\.0 \(Requires-Python >=3\.10; drops Python 3\.8, 3\.9, which the project supports\)/)
+  assert.match(out.join('\n'), /no safe lower bound keeps every Python version the project supports/)
   assert.equal(await runCli(['--python', 'nonsense', 'requirements.txt'], { sources: py, cwd, out: () => {}, err: () => {} }), 2)
 })

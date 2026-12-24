@@ -68,6 +68,10 @@ function printText (report: Report, out: (line: string) => void): void {
         const py = sf.platformRequirement !== null && platform !== undefined ? `, ${platform.label} ${sf.platformRequirement}${sf.platformsDropped.length > 0 ? `, which drops ${platform.name} ${sf.platformsDropped.join(', ')}` : ''}` : ''
         console.log(`  or, for the ${sf.series} series: ${f.seriesSuggestions[i] ?? `lower bound ${sf.floor} (no rewrite verified)`} (${py.slice(2)}${py === '' ? '' : '; '}still admits ${rest.length} known-vulnerable newer ${rest.length === 1 ? 'version' : 'versions'}: ${summarize(rest)})`)
       })
+      const platform = ecosystems[d.ecosystem].platform
+      if (platform !== undefined && a.platformsDropped.length > 0 && a.seriesFloors.every((sf) => sf.platformsDropped.length > 0)) {
+        console.log(`  no safe lower bound keeps every ${platform.name} version the project supports`)
+      }
     } else {
       console.log(`  the newest admitted version is vulnerable; ${a.nextSafeOutside !== null ? `the next safe version, ${a.nextSafeOutside}${python(a.platformRequirement, a.platformsDropped, d.ecosystem)}, is outside the range` : 'no safe newer version is published'}`)
     }
