@@ -33,10 +33,11 @@ function summarize (versions: string[]): string {
   return `${versions.slice(0, 3).join(', ')}, ... ${versions.slice(-2).join(', ')}`
 }
 
-/** " (Requires-Python X; drops Python 3.8, 3.9, which the project supports)" or "". */
-function python (requires: string | null, dropped: string[]): string {
-  if (requires === null) return ''
-  return ` (Requires-Python ${requires}${dropped.length > 0 ? `; drops Python ${dropped.join(', ')}, which the project supports` : ''})`
+/** " (Requires-Python X; drops Python 3.8, 3.9, which the project supports)" or "" (per the ecosystem's platform). */
+function python (requires: string | null, dropped: string[], ecosystem: keyof typeof ecosystems): string {
+  const platform = ecosystems[ecosystem].platform
+  if (requires === null || platform === undefined) return ''
+  return ` (${platform.label} ${requires}${dropped.length > 0 ? `; drops ${platform.name} ${dropped.join(', ')}, which the project supports` : ''})`
 }
 
 function printText (report: Report, out: (line: string) => void): void {
@@ -58,16 +59,17 @@ function printText (report: Report, out: (line: string) => void): void {
       console.log(`  NuGet installs the lowest admitted version, ${lowest}, which is known-vulnerable`)
     }
     if (a.status === 'raise-floor') {
-      console.log(`  smallest safe lower bound: ${a.safeFloor as string}${python(a.requiresPython, a.pythonsDropped)}`)
+      console.log(`  smallest safe lower bound: ${a.safeFloor as string}${python(a.platformRequirement, a.platformsDropped, d.ecosystem)}`)
       console.log(f.suggestion !== null ? `  suggested: ${f.suggestion}` : '  (no rewrite of the range was verified; raise the lower bound by hand)')
       if (f.perAlternativeSuggestion !== null) console.log(`  or, raising each alternative on its own: ${f.perAlternativeSuggestion}`)
       a.seriesFloors.forEach((sf, i) => {
         const rest = sf.stillVulnerable
-        const py = sf.requiresPython !== null ? `, Requires-Python ${sf.requiresPython}${sf.pythonsDropped.length > 0 ? `, which drops Python ${sf.pythonsDropped.join(', ')}` : ''}` : ''
+        const platform = ecosystems[d.ecosystem].platform
+        const py = sf.platformRequirement !== null && platform !== undefined ? `, ${platform.label} ${sf.platformRequirement}${sf.platformsDropped.length > 0 ? `, which drops ${platform.name} ${sf.platformsDropped.join(', ')}` : ''}` : ''
         console.log(`  or, for the ${sf.series} series: ${f.seriesSuggestions[i] ?? `lower bound ${sf.floor} (no rewrite verified)`} (${py.slice(2)}${py === '' ? '' : '; '}still admits ${rest.length} known-vulnerable newer ${rest.length === 1 ? 'version' : 'versions'}: ${summarize(rest)})`)
       })
     } else {
-      console.log(`  the newest admitted version is vulnerable; ${a.nextSafeOutside !== null ? `the next safe version, ${a.nextSafeOutside}${python(a.requiresPython, a.pythonsDropped)}, is outside the range` : 'no safe newer version is published'}`)
+      console.log(`  the newest admitted version is vulnerable; ${a.nextSafeOutside !== null ? `the next safe version, ${a.nextSafeOutside}${python(a.platformRequirement, a.platformsDropped, d.ecosystem)}, is outside the range` : 'no safe newer version is published'}`)
     }
     if (a.unevaluated.length > 0) console.log(`  could not evaluate: ${a.unevaluated.join(', ')}`)
   }
@@ -194,7 +196,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   const isDev = (section: string): boolean => new RegExp(`(^|[.\\s_:,()-])(${DEV_WORDS})([.\\s_:,()-]|$)`, 'i').test(section)
   // --python: the project's Python versions, for declarations whose manifest does not say (requirements files, Pipfile).
   if (python !== undefined) {
-    for (const d of declared) if (d.ecosystem === 'PyPI' && d.context?.projectPython === undefined) d.context = { ...(d.context ?? {}), projectPython: python }
+    for (const d of declared) if (d.ecosystem === 'PyPI' && d.context?.projectPlatform === undefined) d.context = { ...(d.context ?? {}), projectPlatform: python }
   }
   const audited = skipDev ? declared.filter((d) => !isDev(d.section)) : declared
   const report = await auditDeclared(audited, skipDev ? skipped.filter((d) => !isDev(d.section)) : skipped, options.sources ?? onlineSources(), { ignore })

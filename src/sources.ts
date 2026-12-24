@@ -77,7 +77,7 @@ export function pypiVersions (data: unknown): PublishedVersion[] {
     out.push({
       version,
       yanked: files.every((f) => isObject(f) && f.yanked === true),
-      ...(requires !== undefined ? { requiresPython: requires.requires_python as string } : {})
+      ...(requires !== undefined ? { platform: requires.requires_python as string } : {})
     })
   }
   return out
@@ -86,10 +86,14 @@ export function pypiVersions (data: unknown): PublishedVersion[] {
 /** npm's abbreviated metadata ("corgi"). */
 export function npmVersions (data: unknown): PublishedVersion[] {
   if (!isObject(data) || !isObject(data.versions)) throw new SourceError('unexpected npm registry response')
-  return Object.entries(data.versions).map(([version, meta]) => ({
-    version,
-    deprecated: isObject(meta) && typeof meta.deprecated === 'string' && meta.deprecated !== ''
-  }))
+  return Object.entries(data.versions).map(([version, meta]) => {
+    const engines = isObject(meta) && isObject(meta.engines) ? meta.engines : null
+    return {
+      version,
+      deprecated: isObject(meta) && typeof meta.deprecated === 'string' && meta.deprecated !== '',
+      ...(engines !== null && typeof engines.node === 'string' ? { platform: engines.node } : {})
+    }
+  })
 }
 
 /**
@@ -114,7 +118,8 @@ export function packagistVersions (data: unknown, name: string): PublishedVersio
     } else {
       current = entry
     }
-    if (typeof current.version === 'string') out.push({ version: current.version })
+    const php = isObject(current.require) && typeof current.require.php === 'string' ? current.require.php : undefined
+    if (typeof current.version === 'string') out.push({ version: current.version, ...(php !== undefined ? { platform: php } : {}) })
   }
   return out
 }
@@ -145,7 +150,7 @@ export function cratesVersions (text: string): PublishedVersion[] {
     if (line.trim() === '') continue
     const entry = JSON.parse(line) as unknown
     if (!isObject(entry) || typeof entry.vers !== 'string') throw new SourceError('unexpected crates.io index entry')
-    out.push({ version: entry.vers, yanked: entry.yanked === true })
+    out.push({ version: entry.vers, yanked: entry.yanked === true, ...(typeof entry.rust_version === 'string' ? { platform: entry.rust_version } : {}) })
   }
   return out
 }

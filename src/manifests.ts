@@ -28,7 +28,7 @@ export interface Declared {
   /** A dialect of the ecosystem's range syntax: Poetry's constraints in pyproject.toml. */
   flavor?: 'poetry'
   /** What the manifest says beyond the range (minimum-stability, allow-prereleases). */
-  context?: { minimumStability?: string, allowPrereleases?: boolean, projectPython?: string }
+  context?: { minimumStability?: string, allowPrereleases?: boolean, projectPlatform?: string }
 }
 
 export interface Skipped {
@@ -257,7 +257,7 @@ export function readPyproject (content: string, file: string): ManifestEntries {
     } catch {}
   }
   if (projectPython !== undefined) {
-    for (const d of out.declared) d.context = { ...(d.context ?? {}), projectPython }
+    for (const d of out.declared) d.context = { ...(d.context ?? {}), projectPlatform: projectPython }
   }
   return out
 }
@@ -269,6 +269,9 @@ export function readPackageJson (content: string, file: string): ManifestEntries
   const out: ManifestEntries = { declared: [], skipped: [] }
   const data = JSON.parse(content) as Record<string, unknown>
   const lineOf = lineIndex(content)
+  // The Node.js versions the project supports.
+  const engines = data.engines
+  const nodeEngine = typeof engines === 'object' && engines !== null && typeof (engines as Record<string, unknown>).node === 'string' ? (engines as Record<string, string>).node : undefined
   for (const section of NPM_SECTIONS) {
     const deps = data[section]
     if (typeof deps !== 'object' || deps === null || Array.isArray(deps)) continue
@@ -307,7 +310,8 @@ export function readPackageJson (content: string, file: string): ManifestEntries
         section,
         line,
         text,
-        withRange: (r) => `${JSON.stringify(key)}: ${JSON.stringify(prefix + r)}`
+        withRange: (r) => `${JSON.stringify(key)}: ${JSON.stringify(prefix + r)}`,
+        ...(nodeEngine !== undefined ? { context: { projectPlatform: nodeEngine } } : {})
       })
     }
   }
@@ -342,6 +346,10 @@ export function readCargoToml (content: string, file: string): ManifestEntries {
   const wsDeps = workspace === null ? null : table(workspace.dependencies)
   if (wsDeps !== null) sections.push(['workspace.dependencies', wsDeps])
   const findLine = cargoLineFinder(content)
+  // The oldest Rust the project supports: package.rust-version (or the workspace's).
+  const pkg = table(data.package)
+  const wsPackage = workspace === null ? null : table(workspace.package)
+  const rustVersion = typeof pkg?.['rust-version'] === 'string' ? pkg['rust-version'] as string : typeof wsPackage?.['rust-version'] === 'string' ? wsPackage['rust-version'] as string : undefined
   for (const [section, deps] of sections) {
     for (const [key, value] of Object.entries(deps)) {
       const line = findLine(section, key)
@@ -379,7 +387,8 @@ export function readCargoToml (content: string, file: string): ManifestEntries {
         line,
         text: format(range),
         withRange: format,
-        ...(note !== undefined ? { note } : {})
+        ...(note !== undefined ? { note } : {}),
+        ...(rustVersion !== undefined ? { context: { projectPlatform: rustVersion } } : {})
       })
     }
   }
@@ -467,6 +476,8 @@ export function readComposerJson (content: string, file: string): ManifestEntrie
   const out: ManifestEntries = { declared: [], skipped: [] }
   const data = JSON.parse(content) as Record<string, unknown>
   const lineOf = lineIndex(content)
+  const require = data.require
+  const phpRequirement = typeof require === 'object' && require !== null && typeof (require as Record<string, unknown>).php === 'string' ? (require as Record<string, string>).php : undefined
   for (const section of ['require', 'require-dev']) {
     const deps = data[section]
     if (typeof deps !== 'object' || deps === null || Array.isArray(deps)) continue
@@ -495,7 +506,10 @@ export function readComposerJson (content: string, file: string): ManifestEntrie
         line,
         text,
         withRange: (r) => `${JSON.stringify(key)}: ${JSON.stringify(r)}`,
-        ...(typeof data['minimum-stability'] === 'string' ? { context: { minimumStability: data['minimum-stability'] } } : {})
+        context: {
+          ...(typeof data['minimum-stability'] === 'string' ? { minimumStability: data['minimum-stability'] } : {}),
+          ...(phpRequirement !== undefined ? { projectPlatform: phpRequirement } : {})
+        }
       })
     }
   }

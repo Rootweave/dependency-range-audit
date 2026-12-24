@@ -261,7 +261,15 @@ test('review 6: Poetry 2 with [project], version-less tables, source, allow-prer
 
 test('pyproject.toml: the project\'s Python versions go with its declarations', () => {
   const pep621 = readPyproject('[project]\nrequires-python = ">=3.9"\ndependencies = ["a>=1"]\n', 'pyproject.toml')
-  assert.deepEqual(pep621.declared[0].context, { projectPython: '>=3.9' })
+  assert.deepEqual(pep621.declared[0].context, { projectPlatform: '>=3.9' })
   const poetryFile = readPyproject('[tool.poetry.dependencies]\npython = "^3.10"\nb = { version = "^1.0", allow-prereleases = true }\n', 'pyproject.toml')
-  assert.deepEqual(poetryFile.declared[0].context, { allowPrereleases: true, projectPython: '>=3.10,<4' })
+  assert.deepEqual(poetryFile.declared[0].context, { allowPrereleases: true, projectPlatform: '>=3.10,<4' })
+})
+
+test('the project\'s platform: engines.node, rust-version, require.php', async () => {
+  const { readComposerJson } = await import('../dist/index.js')
+  assert.deepEqual(readPackageJson('{"engines": {"node": ">=18"}, "dependencies": {"a": "^1.0.0"}}', 'package.json').declared[0].context, { projectPlatform: '>=18' })
+  assert.deepEqual(readCargoToml('[package]\nname = "x"\nrust-version = "1.70"\n[dependencies]\na = "1"\n', 'Cargo.toml').declared[0].context, { projectPlatform: '1.70' })
+  assert.deepEqual(readCargoToml('[workspace.package]\nrust-version = "1.72"\n[workspace.dependencies]\na = "1"\n', 'Cargo.toml').declared[0].context, { projectPlatform: '1.72' })
+  assert.deepEqual(readComposerJson('{"require": {"php": ">=8.1", "a/b": "^1.0"}}', 'composer.json').declared[0].context, { projectPlatform: '>=8.1' })
 })

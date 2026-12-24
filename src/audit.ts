@@ -2,7 +2,6 @@
 // that leaves none of them admitted.
 import type { AuditContext, Ecosystem, PublishedVersion } from './ecosystems.js'
 import { affects, type OsvRecord } from './osv.js'
-import { pythonsDropped } from './pypi/python.js'
 
 export interface VulnerableVersion {
   version: string
@@ -64,10 +63,13 @@ export interface RangeAudit {
   safeFloor: string | null
   /** For 'raise-floor': the range with its lower bound raised to safeFloor, verified; null if none was found. */
   rewritten: string | null
-  /** PyPI: the Requires-Python of the safe floor (or of nextSafeOutside), which a raised bound may impose. */
-  requiresPython: string | null
-  /** PyPI: Python versions the project supports (its requires-python) that requiresPython excludes. */
-  pythonsDropped: string[]
+  /**
+   * What the safe floor (or nextSafeOutside) needs of the platform: its Requires-Python (PyPI), engines.node (npm),
+   * rust-version (crates.io) or PHP requirement (Packagist); null if it states none.
+   */
+  platformRequirement: string | null
+  /** The platform versions the project supports (context.projectPlatform) that platformRequirement excludes. */
+  platformsDropped: string[]
   /**
    * For 'no-safe-version': the smallest published, non-vulnerable, non-pre-release version above the newest
    * vulnerable admitted one (outside the range), or null if there is none.
@@ -95,8 +97,8 @@ export interface SeriesFloor {
   series: string
   floor: string
   rewritten: string | null
-  requiresPython: string | null
-  pythonsDropped: string[]
+  platformRequirement: string | null
+  platformsDropped: string[]
   /** Admitted versions at or above `floor` that are known to be vulnerable. */
   stillVulnerable: string[]
 }
@@ -114,8 +116,10 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     }
     return ids
   }
-  const requiresPythonOf = (version: string | undefined): string | null =>
-    version === undefined ? null : published.find((p) => p.version === version)?.requiresPython ?? null
+  const platformOf = (version: string | undefined): string | null =>
+    version === undefined ? null : published.find((p) => p.version === version)?.platform ?? null
+  const droppedBy = (requirement: string | null): string[] =>
+    eco.platform === undefined || requirement === null || context?.projectPlatform === undefined ? [] : eco.platform.dropped(context.projectPlatform, requirement)
   const vulnerable: VulnerableVersion[] = []
   for (const v of admitted) {
     const ids = advisoriesOf(v)
@@ -127,8 +131,8 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     vulnerable,
     safeFloor: null,
     rewritten: null,
-    requiresPython: null,
-    pythonsDropped: [],
+    platformRequirement: null,
+    platformsDropped: [],
     nextSafeOutside: null,
     unevaluated: [...unevaluated].sort(),
     seriesFloors: [],
@@ -176,7 +180,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
       .map((p) => p.version)
       .sort(eco.compare)
       .find((v) => advisoriesOf(v).length === 0)
-    return { ...result, status: 'no-safe-version', perAlternative: perAlternativeOf(null), nextSafeOutside: outside ?? null, requiresPython: requiresPythonOf(outside), pythonsDropped: pythonsDropped(context?.projectPython, requiresPythonOf(outside)), unevaluated: [...unevaluated].sort() }
+    return { ...result, status: 'no-safe-version', perAlternative: perAlternativeOf(null), nextSafeOutside: outside ?? null, platformRequirement: platformOf(outside), platformsDropped: droppedBy(platformOf(outside)), unevaluated: [...unevaluated].sort() }
   }
   const floor = above[0] as string
   // Per release series below the floor's: the smallest admitted version above the series' newest vulnerable one.
@@ -203,8 +207,8 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
       series,
       floor: candidate,
       rewritten: eco.raiseFloor(range, candidate, published, context),
-      requiresPython: requiresPythonOf(candidate),
-      pythonsDropped: pythonsDropped(context?.projectPython, requiresPythonOf(candidate)),
+      platformRequirement: platformOf(candidate),
+      platformsDropped: droppedBy(platformOf(candidate)),
       stillVulnerable
     })
   }
@@ -216,8 +220,8 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     status: 'raise-floor',
     safeFloor: floor,
     rewritten,
-    requiresPython: requiresPythonOf(floor),
-    pythonsDropped: pythonsDropped(context?.projectPython, requiresPythonOf(floor)),
+    platformRequirement: platformOf(floor),
+    platformsDropped: droppedBy(platformOf(floor)),
     unevaluated: [...unevaluated].sort()
   }
 }

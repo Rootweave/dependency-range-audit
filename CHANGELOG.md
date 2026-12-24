@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- PyPI: the Python versions a suggested lower bound would drop, compared with
-  the project's requires-python (pyproject.toml, Poetry's python, or
-  `--python`).
+- The platform versions a suggested lower bound would drop: Python
+  (requires-python, Poetry's python, or `--python`), Node.js (engines.node),
+  Rust (rust-version) and PHP (require.php).
+- JSON output: `requiresPython` is now `platformRequirement`, with
+  `platformsDropped`.
 
 ## 0.2.0 (2026-12-24)
 

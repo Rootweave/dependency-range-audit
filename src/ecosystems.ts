@@ -2,6 +2,7 @@
 import semver from 'semver'
 import { filterVersions, isPinned, matchesClause, namesPrerelease, parseSpecifiers, type Clause } from './pypi/specifier.js'
 import { poetryToPep440 } from './pypi/poetry.js'
+import { node, php, python, rust, type Platform } from './platforms.js'
 import { compareParsed, compareVersions as comparePep440, isPrerelease, parseVersion, type Pep440Version } from './pypi/version.js'
 import { normalizeName as normalizePypiName } from './pypi/requirement.js'
 import { compareNuGet, isNuGetPrerelease, matchesFloat, nugetAdmits, parseNuGetRange, parseNuGetVersion, type NuGetRange } from './nuget/version.js'
@@ -18,8 +19,11 @@ export interface PublishedVersion {
   yanked?: boolean
   /** npm: the version is deprecated (still installable). */
   deprecated?: boolean
-  /** PyPI: the Requires-Python of the release's files, if they declare one (the first one found). */
-  requiresPython?: string
+  /**
+   * What the release needs of the platform, if it says: Requires-Python (PyPI), engines.node (npm), rust-version
+   * (crates.io), the PHP requirement (Packagist).
+   */
+  platform?: string
 }
 
 /** What a manifest says beyond the range itself. */
@@ -28,8 +32,8 @@ export interface AuditContext {
   minimumStability?: string
   /** Pre-releases are candidates too (Poetry's allow-prereleases, pipenv's allow_prereleases, pip's --pre). */
   allowPrereleases?: boolean
-  /** PyPI: the project's own requires-python, to tell which Python versions a raised bound would drop. */
-  projectPython?: string
+  /** The project's own platform requirement (requires-python, engines.node, rust-version, require.php). */
+  projectPlatform?: string
 }
 
 export interface Ecosystem {
@@ -51,6 +55,8 @@ export interface Ecosystem {
    * versions, and for npm also on all versions, by node-semver's subset check). null if no rewrite is verified.
    */
   raiseFloor: (range: string, floor: string, published: PublishedVersion[], context?: AuditContext) => string | null
+  /** The platform whose versions a release can require (Python, Node.js, Rust, PHP). */
+  platform?: Platform
   /** For range syntaxes with alternatives ("||"): split a range into them. */
   alternatives?: (range: string) => string[]
 }
@@ -151,6 +157,7 @@ export const pypi: Ecosystem = {
     if (p === null) return v
     return (p.epoch !== '0' ? `${p.epoch}!` : '') + [...p.release, '0'].slice(0, 2).join('.')
   },
+  platform: python,
   admitted: pypiAdmitted,
   raiseFloor: pypiRaiseFloor
 }
@@ -325,6 +332,7 @@ export const npm: Ecosystem = {
     const p = semver.parse(v)
     return p === null ? v : `${p.major}.${p.minor}`
   },
+  platform: node,
   admitted: npmAdmitted,
   raiseFloor: npmRaiseFloor,
   alternatives: (range) => range.split('||').map((a) => a.trim())
@@ -413,6 +421,7 @@ export const cargo: Ecosystem = {
     const p = parseCargoVersion(v)
     return `${p.major}.${p.minor}`
   },
+  platform: rust,
   admitted: cargoAdmitted,
   raiseFloor: cargoRaiseFloor
 }
@@ -545,6 +554,7 @@ export const packagist: Ecosystem = {
     const n = composerNormalized(v)
     return n === null ? v : n.split('.').slice(0, 2).map((x) => (/^\d+$/.test(x) ? BigInt(x).toString() : x)).join('.')
   },
+  platform: php,
   admitted: composerAdmitted,
   raiseFloor: composerRaiseFloor,
   alternatives: splitBars

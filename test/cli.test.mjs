@@ -114,7 +114,7 @@ test('review 7: --ignore without manifests, --ignore lists, --, dev groups in Ge
 })
 
 test('--python for requirements files', async () => {
-  const py = { ...sources, versions: async () => versions.map((v) => ({ ...v, requiresPython: v.version >= '2' ? '>=3.10' : '>=3.6' })) }
+  const py = { ...sources, versions: async () => versions.map((v) => ({ ...v, platform: v.version >= '2' ? '>=3.10' : '>=3.6' })) }
   const cwd = mkdtempSync(join(tmpdir(), 'dra-py-'))
   writeFileSync(join(cwd, 'requirements.txt'), 'pkg>=1.0\n')
   const out = []

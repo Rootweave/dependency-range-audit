@@ -166,15 +166,20 @@ do not install. A section is recognized by its name only.
 `--ignore` leaves out an advisory you have assessed, by its id or any of its
 aliases (repeatable, or comma-separated).
 
-For PyPI, a raised lower bound can require a newer Python than the project
-supports. The report gives each suggested release's Requires-Python and the
-Python versions it would drop, compared with the project's `requires-python`
-(or Poetry's `python` dependency); for requirements files and Pipfiles,
-give it with `--python ">=3.8"`:
+A raised lower bound can require a newer platform than the project
+supports. The report gives each suggested release's requirement and the
+platform versions it would drop, compared with the project's own:
+Requires-Python against `requires-python` (or Poetry's `python`
+dependency; for requirements files and Pipfiles, give it with
+`--python ">=3.8"`), `engines.node` against the package's `engines.node`,
+`rust-version` against the crate's (or workspace's) `rust-version`, and the
+PHP requirement against `require.php`:
 
 ```
 pyproject.toml:4 [project.dependencies] requests>=2.20
   smallest safe lower bound: 2.33.0 (Requires-Python >=3.10; drops Python 3.8, 3.9, which the project supports)
+Cargo.toml:6 [dependencies] tokio = "1.0"
+  smallest safe lower bound: 1.53.3 (rust-version 1.71; drops Rust 1.65 to 1.70, which the project supports)
 ```
 
 Manifests: `package.json` (dependencies, devDependencies,

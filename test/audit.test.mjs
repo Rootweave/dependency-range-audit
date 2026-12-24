@@ -324,8 +324,19 @@ test('Python versions a raised lower bound would drop', async () => {
   assert.deepEqual(pythonsDropped('>=2.7,!=3.0.*,!=3.1.*', '>=3.6'), ['2.7', '3.5'])
   assert.deepEqual(pythonsDropped(undefined, '>=3.10'), [])
   assert.deepEqual(pythonsDropped('>=3.8', null), [])
-  const versions = [{ version: '1.0', requiresPython: '>=3.7' }, { version: '2.0', requiresPython: '>=3.10' }]
-  const a = auditRange(pypi, 'p', '>=1.0', versions, [record('A', 'PyPI', 'p', [{ introduced: '0' }, { fixed: '2.0' }])], { projectPython: '>=3.8' })
+  const versions = [{ version: '1.0', platform: '>=3.7' }, { version: '2.0', platform: '>=3.10' }]
+  const a = auditRange(pypi, 'p', '>=1.0', versions, [record('A', 'PyPI', 'p', [{ introduced: '0' }, { fixed: '2.0' }])], { projectPlatform: '>=3.8' })
   assert.equal(a.safeFloor, '2.0')
-  assert.deepEqual(a.pythonsDropped, ['3.8', '3.9'])
+  assert.deepEqual(a.platformsDropped, ['3.8', '3.9'])
+})
+
+test('platforms: Node.js, Rust and PHP versions a raised lower bound would drop', async () => {
+  const { node, rust, php } = await import('../dist/platforms.js')
+  assert.deepEqual(node.dropped('>=18', '>=20'), ['18', '19'])
+  assert.deepEqual(node.dropped('^18 || ^20', '^18.17.0 || >=20'), [])
+  assert.deepEqual(rust.dropped('1.65', '1.71'), ['1.65 to 1.70'])
+  assert.deepEqual(rust.dropped('1.70', '1.71'), ['1.70'])
+  assert.deepEqual(rust.dropped('1.75', '1.71'), [])
+  assert.deepEqual(php.dropped('>=7.4', '>=8.1.0'), ['7.4', '8.0'])
+  assert.deepEqual(php.dropped('^8.2', '^7.2.5 || ^8.0'), [])
 })
