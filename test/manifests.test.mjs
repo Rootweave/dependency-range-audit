@@ -273,3 +273,13 @@ test('the project\'s platform: engines.node, rust-version, require.php', async (
   assert.deepEqual(readCargoToml('[workspace.package]\nrust-version = "1.72"\n[workspace.dependencies]\na = "1"\n', 'Cargo.toml').declared[0].context, { projectPlatform: '1.72' })
   assert.deepEqual(readComposerJson('{"require": {"php": ">=8.1", "a/b": "^1.0"}}', 'composer.json').declared[0].context, { projectPlatform: '>=8.1' })
 })
+
+test('review 8: markers, Poetry python keys, Cargo workspace rust-version, Pipfile python_version', async () => {
+  const { readPipfile } = await import('../dist/index.js')
+  const p = readPyproject('[project]\nrequires-python = ">=3.9"\ndependencies = ["a>=1", "b>=1; python_version >= \'3.13\'"]\n', 'pyproject.toml')
+  assert.deepEqual(p.declared.map((d) => d.context), [{ projectPlatform: '>=3.9' }, undefined])
+  const c = readCargoToml('[package]\nname = "x"\nrust-version.workspace = true\n[workspace.package]\nrust-version = "1.70"\n[dependencies]\na = "1"\n', 'Cargo.toml')
+  assert.deepEqual(c.declared[0].context, { projectPlatform: '1.70' })
+  const f = readPipfile('[packages]\na = ">=1"\n[requires]\npython_version = "3.11"\n', 'Pipfile')
+  assert.deepEqual(f.declared[0].context, { projectPlatform: '==3.11.*' })
+})

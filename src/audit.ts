@@ -118,8 +118,10 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
   }
   const platformOf = (version: string | undefined): string | null =>
     version === undefined ? null : published.find((p) => p.version === version)?.platform ?? null
-  const droppedBy = (requirement: string | null): string[] =>
-    eco.platform === undefined || requirement === null || context?.projectPlatform === undefined ? [] : eco.platform.dropped(context.projectPlatform, requirement)
+  // The platform versions the project supports that none of the given releases supports.
+  const droppedBy = (releases: string[]): string[] =>
+    eco.platform === undefined || context?.projectPlatform === undefined || releases.length === 0 ? [] : eco.platform.dropped(context.projectPlatform, releases.map((v) => platformOf(v)))
+  const admittedFrom = (bound: string): string[] => admitted.filter((v) => eco.compare(v, bound) >= 0)
   const vulnerable: VulnerableVersion[] = []
   for (const v of admitted) {
     const ids = advisoriesOf(v)
@@ -180,7 +182,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
       .map((p) => p.version)
       .sort(eco.compare)
       .find((v) => advisoriesOf(v).length === 0)
-    return { ...result, status: 'no-safe-version', perAlternative: perAlternativeOf(null), nextSafeOutside: outside ?? null, platformRequirement: platformOf(outside), platformsDropped: droppedBy(platformOf(outside)), unevaluated: [...unevaluated].sort() }
+    return { ...result, status: 'no-safe-version', perAlternative: perAlternativeOf(null), nextSafeOutside: outside ?? null, platformRequirement: platformOf(outside), platformsDropped: outside === undefined ? [] : droppedBy(published.filter((p) => p.yanked !== true && eco.isValid(p.version) && !eco.isPrerelease(p.version) && eco.compare(p.version, outside) >= 0).map((p) => p.version)), unevaluated: [...unevaluated].sort() }
   }
   const floor = above[0] as string
   // Per release series below the floor's: the smallest admitted version above the series' newest vulnerable one.
@@ -208,7 +210,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
       floor: candidate,
       rewritten: eco.raiseFloor(range, candidate, published, context),
       platformRequirement: platformOf(candidate),
-      platformsDropped: droppedBy(platformOf(candidate)),
+      platformsDropped: droppedBy(admittedFrom(candidate)),
       stillVulnerable
     })
   }
@@ -221,7 +223,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     safeFloor: floor,
     rewritten,
     platformRequirement: platformOf(floor),
-    platformsDropped: droppedBy(platformOf(floor)),
+    platformsDropped: droppedBy(admittedFrom(floor)),
     unevaluated: [...unevaluated].sort()
   }
 }

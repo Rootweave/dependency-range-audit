@@ -321,7 +321,7 @@ test('Python versions a raised lower bound would drop', async () => {
   const { pythonsDropped } = await import('../dist/pypi/python.js')
   assert.deepEqual(pythonsDropped('>=3.8', '>=3.10'), ['3.8', '3.9'])
   assert.deepEqual(pythonsDropped('>=3.10', '>=3.8'), [])
-  assert.deepEqual(pythonsDropped('>=2.7,!=3.0.*,!=3.1.*', '>=3.6'), ['2.7', '3.5'])
+  assert.deepEqual(pythonsDropped('>=2.7,!=3.0.*,!=3.1.*', '>=3.6'), ['2.7', '3.4', '3.5'])
   assert.deepEqual(pythonsDropped(undefined, '>=3.10'), [])
   assert.deepEqual(pythonsDropped('>=3.8', null), [])
   const versions = [{ version: '1.0', platform: '>=3.7' }, { version: '2.0', platform: '>=3.10' }]
@@ -331,12 +331,24 @@ test('Python versions a raised lower bound would drop', async () => {
 })
 
 test('platforms: Node.js, Rust and PHP versions a raised lower bound would drop', async () => {
-  const { node, rust, php } = await import('../dist/platforms.js')
-  assert.deepEqual(node.dropped('>=18', '>=20'), ['18', '19'])
-  assert.deepEqual(node.dropped('^18 || ^20', '^18.17.0 || >=20'), [])
-  assert.deepEqual(rust.dropped('1.65', '1.71'), ['1.65 to 1.70'])
-  assert.deepEqual(rust.dropped('1.70', '1.71'), ['1.70'])
-  assert.deepEqual(rust.dropped('1.75', '1.71'), [])
-  assert.deepEqual(php.dropped('>=7.4', '>=8.1.0'), ['7.4', '8.0'])
-  assert.deepEqual(php.dropped('^8.2', '^7.2.5 || ^8.0'), [])
+  const { node, rust, php, python } = await import('../dist/platforms.js')
+  assert.deepEqual(node.dropped('>=18', ['>=20']), ['18', '19'])
+  assert.deepEqual(node.dropped('^18 || ^20', ['^18.17.0 || >=20']), [])
+  assert.deepEqual(node.dropped('>=19', ['>=20.0.0-rc.1']), ['19'])
+  assert.deepEqual(rust.dropped('1.65', ['1.71']), ['1.65 to 1.70'])
+  assert.deepEqual(rust.dropped('1.70', ['1.71', '1.75']), ['1.70'])
+  assert.deepEqual(rust.dropped('1.75', ['1.71']), [])
+  assert.deepEqual(php.dropped('>=7.4', ['>=8.1.0']), ['7.4', '8.0'])
+  assert.deepEqual(php.dropped('^8.2', ['^7.2.5 || ^8.0']), [])
+  assert.deepEqual(php.dropped('>=7.4', ['>=7.4.33']), [], 'late patch releases count')
+  // A platform version is dropped only if no admitted release supports it.
+  assert.deepEqual(python.dropped('>=3.8', ['>=3.8,<3.11', '>=3.10']), [])
+  assert.deepEqual(python.dropped('>=3.8', ['>=3.10', null]), [], 'a release without a requirement supports every version')
+})
+
+test('review 8: the dropped list covers every release the raised range admits', () => {
+  const versions = [{ version: '1.5', platform: '>=3.6' }, { version: '1.8.0', platform: '>=3.8,<3.11' }, { version: '1.14.0', platform: '>=3.10' }]
+  const a = auditRange(pypi, 'scipy', '>=1.5', versions, [record('A', 'PyPI', 'scipy', [{ introduced: '0' }, { fixed: '1.8.0' }])], { projectPlatform: '>=3.8' })
+  assert.equal(a.safeFloor, '1.8.0')
+  assert.deepEqual(a.platformsDropped, [])
 })

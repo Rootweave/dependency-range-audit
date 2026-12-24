@@ -220,6 +220,7 @@ export function readPyproject (content: string, file: string): ManifestEntries {
         let written: string
         let format = (v: string): string => `${key} = ${JSON.stringify(v)}`
         let allowPrereleases = false
+        let pythonOnly: string | null = null
         if (typeof spec === 'string') written = spec
         else if (st !== null) {
           if (['git', 'path', 'url'].some((k) => k in st)) { skip('a git, path or URL dependency'); continue }
@@ -228,6 +229,7 @@ export function readPyproject (content: string, file: string): ManifestEntries {
           // A table without a version is any version ("*"), as poetry-core reads it.
           written = typeof st.version === 'string' ? st.version : '*'
           allowPrereleases = st['allow-prereleases'] === true || st['allows-prereleases'] === true
+          if (typeof st.python === 'string') pythonOnly = `python_version ${st.python}`
           const more = Object.keys(st).some((k) => k !== 'version') ? ', ...' : ''
           format = typeof st.version === 'string' ? (v) => `${key} = { version = ${JSON.stringify(v)}${more} }` : (v) => `${key} = { ... } (any version; add version = ${JSON.stringify(v)})`
         } else { skip(Array.isArray(spec) ? 'several constraints for different environments' : 'not a string or table'); continue }
@@ -242,6 +244,7 @@ export function readPyproject (content: string, file: string): ManifestEntries {
           line,
           text: format(written),
           withRange: format,
+          marker: pythonOnly,
           ...(allowPrereleases ? { context: { allowPrereleases } } : {})
         })
       }
@@ -257,7 +260,11 @@ export function readPyproject (content: string, file: string): ManifestEntries {
     } catch {}
   }
   if (projectPython !== undefined) {
-    for (const d of out.declared) d.context = { ...(d.context ?? {}), projectPlatform: projectPython }
+    // Declarations for some Python versions only (a python_version marker, Poetry's python key) are not compared.
+    for (const d of out.declared) {
+      if (d.marker != null && /python_(full_)?version/.test(d.marker)) continue
+      d.context = { ...(d.context ?? {}), projectPlatform: projectPython }
+    }
   }
   return out
 }
@@ -349,7 +356,11 @@ export function readCargoToml (content: string, file: string): ManifestEntries {
   // The oldest Rust the project supports: package.rust-version (or the workspace's).
   const pkg = table(data.package)
   const wsPackage = workspace === null ? null : table(workspace.package)
-  const rustVersion = typeof pkg?.['rust-version'] === 'string' ? pkg['rust-version'] as string : typeof wsPackage?.['rust-version'] === 'string' ? wsPackage['rust-version'] as string : undefined
+  // The package's rust-version (`rust-version.workspace = true` takes the workspace's); [workspace.dependencies]
+  // serve members with their own, so the workspace's is used for them.
+  const wsRust = typeof wsPackage?.['rust-version'] === 'string' ? wsPackage['rust-version'] as string : undefined
+  const ownRust = pkg?.['rust-version']
+  const packageRust = typeof ownRust === 'string' ? ownRust : table(ownRust)?.workspace === true ? wsRust : undefined
   for (const [section, deps] of sections) {
     for (const [key, value] of Object.entries(deps)) {
       const line = findLine(section, key)
@@ -388,7 +399,7 @@ export function readCargoToml (content: string, file: string): ManifestEntries {
         text: format(range),
         withRange: format,
         ...(note !== undefined ? { note } : {}),
-        ...(rustVersion !== undefined ? { context: { projectPlatform: rustVersion } } : {})
+        ...((section === 'workspace.dependencies' ? wsRust : packageRust) !== undefined ? { context: { projectPlatform: (section === 'workspace.dependencies' ? wsRust : packageRust) as string } } : {})
       })
     }
   }
@@ -431,6 +442,10 @@ export function readPipfile (content: string, file: string): ManifestEntries {
   // [pipenv] allow_prereleases = true is pip's --pre for every package.
   const settings = data.pipenv
   const allowPre = typeof settings === 'object' && settings !== null && (settings as Record<string, unknown>).allow_prereleases === true
+  // [requires] python_version = "3.11" (or python_full_version): the project's Python.
+  const requires = data.requires as Record<string, unknown> | undefined
+  const pyFull = typeof requires?.python_full_version === 'string' ? `==${requires.python_full_version}` : undefined
+  const pipfilePython = pyFull ?? (typeof requires?.python_version === 'string' && /^\d+\.\d+$/.test(requires.python_version) ? `==${requires.python_version}.*` : undefined)
   for (const [section, value] of Object.entries(data)) {
     if (['source', 'requires', 'pipenv', 'scripts'].includes(section)) continue
     if (typeof value !== 'object' || value === null || Array.isArray(value) || value instanceof Date) continue
@@ -464,7 +479,7 @@ export function readPipfile (content: string, file: string): ManifestEntries {
         line,
         text: format(written),
         withRange: (r) => format(r === '' ? '*' : r),
-        ...(allowPre ? { context: { allowPrereleases: true } } : {})
+        ...(allowPre || pipfilePython !== undefined ? { context: { ...(allowPre ? { allowPrereleases: true } : {}), ...(pipfilePython !== undefined ? { projectPlatform: pipfilePython } : {}) } } : {})
       })
     }
   }

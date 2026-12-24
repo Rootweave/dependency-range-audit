@@ -69,7 +69,8 @@ function printText (report: Report, out: (line: string) => void): void {
         console.log(`  or, for the ${sf.series} series: ${f.seriesSuggestions[i] ?? `lower bound ${sf.floor} (no rewrite verified)`} (${py.slice(2)}${py === '' ? '' : '; '}still admits ${rest.length} known-vulnerable newer ${rest.length === 1 ? 'version' : 'versions'}: ${summarize(rest)})`)
       })
       const platform = ecosystems[d.ecosystem].platform
-      if (platform !== undefined && a.platformsDropped.length > 0 && a.seriesFloors.every((sf) => sf.platformsDropped.length > 0)) {
+      if (platform !== undefined && a.platformsDropped.length > 0) {
+        // A higher bound admits fewer releases, so it cannot support more platform versions.
         console.log(`  no safe lower bound keeps every ${platform.name} version the project supports`)
       }
     } else {
@@ -200,7 +201,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   const isDev = (section: string): boolean => new RegExp(`(^|[.\\s_:,()-])(${DEV_WORDS})([.\\s_:,()-]|$)`, 'i').test(section)
   // --python: the project's Python versions, for declarations whose manifest does not say (requirements files, Pipfile).
   if (python !== undefined) {
-    for (const d of declared) if (d.ecosystem === 'PyPI' && d.context?.projectPlatform === undefined) d.context = { ...(d.context ?? {}), projectPlatform: python }
+    for (const d of declared) if (d.ecosystem === 'PyPI' && d.context?.projectPlatform === undefined && !(d.marker != null && /python_(full_)?version/.test(d.marker))) d.context = { ...(d.context ?? {}), projectPlatform: python }
   }
   const audited = skipDev ? declared.filter((d) => !isDev(d.section)) : declared
   const report = await auditDeclared(audited, skipDev ? skipped.filter((d) => !isDev(d.section)) : skipped, options.sources ?? onlineSources(), { ignore })

@@ -73,11 +73,14 @@ export function pypiVersions (data: unknown): PublishedVersion[] {
   const out: PublishedVersion[] = []
   for (const [version, files] of Object.entries(data.releases)) {
     if (!Array.isArray(files) || files.length === 0) continue
-    const requires = files.find((f) => isObject(f) && typeof f.requires_python === 'string' && f.requires_python !== '') as Record<string, unknown> | undefined
+    // The release's Requires-Python only if all its files (yanked ones aside) state the same one.
+    const live = files.filter((f) => isObject(f) && f.yanked !== true) as Array<Record<string, unknown>>
+    const stated = new Set((live.length > 0 ? live : files as Array<Record<string, unknown>>).map((f) => (typeof f.requires_python === 'string' ? f.requires_python.trim() : '')))
+    const requires = stated.size === 1 && !stated.has('') ? [...stated][0] as string : undefined
     out.push({
       version,
       yanked: files.every((f) => isObject(f) && f.yanked === true),
-      ...(requires !== undefined ? { platform: requires.requires_python as string } : {})
+      ...(requires !== undefined ? { platform: requires } : {})
     })
   }
   return out
