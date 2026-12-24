@@ -316,3 +316,16 @@ test('review 7: --ignore drops a whole alias group', async () => {
   const report = await auditDeclared([d], [], src, { ignore: ['GHSA-1'] })
   assert.deepEqual(report.findings[0].audit.vulnerable, [])
 })
+
+test('Python versions a raised lower bound would drop', async () => {
+  const { pythonsDropped } = await import('../dist/pypi/python.js')
+  assert.deepEqual(pythonsDropped('>=3.8', '>=3.10'), ['3.8', '3.9'])
+  assert.deepEqual(pythonsDropped('>=3.10', '>=3.8'), [])
+  assert.deepEqual(pythonsDropped('>=2.7,!=3.0.*,!=3.1.*', '>=3.6'), ['2.7', '3.5'])
+  assert.deepEqual(pythonsDropped(undefined, '>=3.10'), [])
+  assert.deepEqual(pythonsDropped('>=3.8', null), [])
+  const versions = [{ version: '1.0', requiresPython: '>=3.7' }, { version: '2.0', requiresPython: '>=3.10' }]
+  const a = auditRange(pypi, 'p', '>=1.0', versions, [record('A', 'PyPI', 'p', [{ introduced: '0' }, { fixed: '2.0' }])], { projectPython: '>=3.8' })
+  assert.equal(a.safeFloor, '2.0')
+  assert.deepEqual(a.pythonsDropped, ['3.8', '3.9'])
+})

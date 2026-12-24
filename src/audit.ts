@@ -2,6 +2,7 @@
 // that leaves none of them admitted.
 import type { AuditContext, Ecosystem, PublishedVersion } from './ecosystems.js'
 import { affects, type OsvRecord } from './osv.js'
+import { pythonsDropped } from './pypi/python.js'
 
 export interface VulnerableVersion {
   version: string
@@ -65,6 +66,8 @@ export interface RangeAudit {
   rewritten: string | null
   /** PyPI: the Requires-Python of the safe floor (or of nextSafeOutside), which a raised bound may impose. */
   requiresPython: string | null
+  /** PyPI: Python versions the project supports (its requires-python) that requiresPython excludes. */
+  pythonsDropped: string[]
   /**
    * For 'no-safe-version': the smallest published, non-vulnerable, non-pre-release version above the newest
    * vulnerable admitted one (outside the range), or null if there is none.
@@ -93,6 +96,7 @@ export interface SeriesFloor {
   floor: string
   rewritten: string | null
   requiresPython: string | null
+  pythonsDropped: string[]
   /** Admitted versions at or above `floor` that are known to be vulnerable. */
   stillVulnerable: string[]
 }
@@ -124,6 +128,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     safeFloor: null,
     rewritten: null,
     requiresPython: null,
+    pythonsDropped: [],
     nextSafeOutside: null,
     unevaluated: [...unevaluated].sort(),
     seriesFloors: [],
@@ -171,7 +176,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
       .map((p) => p.version)
       .sort(eco.compare)
       .find((v) => advisoriesOf(v).length === 0)
-    return { ...result, status: 'no-safe-version', perAlternative: perAlternativeOf(null), nextSafeOutside: outside ?? null, requiresPython: requiresPythonOf(outside), unevaluated: [...unevaluated].sort() }
+    return { ...result, status: 'no-safe-version', perAlternative: perAlternativeOf(null), nextSafeOutside: outside ?? null, requiresPython: requiresPythonOf(outside), pythonsDropped: pythonsDropped(context?.projectPython, requiresPythonOf(outside)), unevaluated: [...unevaluated].sort() }
   }
   const floor = above[0] as string
   // Per release series below the floor's: the smallest admitted version above the series' newest vulnerable one.
@@ -199,6 +204,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
       floor: candidate,
       rewritten: eco.raiseFloor(range, candidate, published, context),
       requiresPython: requiresPythonOf(candidate),
+      pythonsDropped: pythonsDropped(context?.projectPython, requiresPythonOf(candidate)),
       stillVulnerable
     })
   }
@@ -211,6 +217,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     safeFloor: floor,
     rewritten,
     requiresPython: requiresPythonOf(floor),
+    pythonsDropped: pythonsDropped(context?.projectPython, requiresPythonOf(floor)),
     unevaluated: [...unevaluated].sort()
   }
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- PyPI: the Python versions a suggested lower bound would drop, compared with
+  the project's requires-python (pyproject.toml, Poetry's python, or
+  `--python`).
+
 ## 0.2.0 (2026-12-24)
 
 - Ranges with alternatives (npm, Composer, Poetry): each alternative raised

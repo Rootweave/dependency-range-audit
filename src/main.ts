@@ -3,11 +3,12 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join, resolve } from 'node:path'
 import { applyFixes } from './fix.js'
 import { toSarif } from './sarif.js'
+import { ecosystems } from './ecosystems.js'
 import { readManifest, type Declared, type Skipped } from './manifests.js'
 import { auditDeclared, type Report } from './run.js'
 import { onlineSources, type Sources } from './sources.js'
 
-const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [--skip-dev] [--ignore ID] [MANIFEST | DIRECTORY ...]
+const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [--skip-dev] [--ignore ID] [--python SPEC] [MANIFEST | DIRECTORY ...]
 
 Audits the version ranges declared in package.json, pyproject.toml, pip
 requirements files, Cargo.toml, composer.json, Gemfile, *.gemspec and MSBuild
@@ -23,11 +24,19 @@ that one declaration and nothing else. --sarif prints SARIF 2.1.0 (for code
 scanning) instead of the report. --skip-dev leaves out development sections
 (devDependencies, dev groups, require-dev, dev-packages, ...). --ignore ID
 (repeatable, or comma-separated) leaves out an advisory, given by its id or
-an alias such as its CVE id.`
+an alias such as its CVE id. --python SPEC (such as ">=3.9") gives the
+Python versions a project supports where its manifest does not say
+(requirements files, Pipfile); pyproject.toml's requires-python is read.`
 
 function summarize (versions: string[]): string {
   if (versions.length <= 6) return versions.join(', ')
   return `${versions.slice(0, 3).join(', ')}, ... ${versions.slice(-2).join(', ')}`
+}
+
+/** " (Requires-Python X; drops Python 3.8, 3.9, which the project supports)" or "". */
+function python (requires: string | null, dropped: string[]): string {
+  if (requires === null) return ''
+  return ` (Requires-Python ${requires}${dropped.length > 0 ? `; drops Python ${dropped.join(', ')}, which the project supports` : ''})`
 }
 
 function printText (report: Report, out: (line: string) => void): void {
@@ -49,16 +58,16 @@ function printText (report: Report, out: (line: string) => void): void {
       console.log(`  NuGet installs the lowest admitted version, ${lowest}, which is known-vulnerable`)
     }
     if (a.status === 'raise-floor') {
-      console.log(`  smallest safe lower bound: ${a.safeFloor as string}${a.requiresPython !== null ? ` (Requires-Python ${a.requiresPython})` : ''}`)
+      console.log(`  smallest safe lower bound: ${a.safeFloor as string}${python(a.requiresPython, a.pythonsDropped)}`)
       console.log(f.suggestion !== null ? `  suggested: ${f.suggestion}` : '  (no rewrite of the range was verified; raise the lower bound by hand)')
       if (f.perAlternativeSuggestion !== null) console.log(`  or, raising each alternative on its own: ${f.perAlternativeSuggestion}`)
       a.seriesFloors.forEach((sf, i) => {
         const rest = sf.stillVulnerable
-        const py = sf.requiresPython !== null ? `, Requires-Python ${sf.requiresPython}` : ''
+        const py = sf.requiresPython !== null ? `, Requires-Python ${sf.requiresPython}${sf.pythonsDropped.length > 0 ? `, which drops Python ${sf.pythonsDropped.join(', ')}` : ''}` : ''
         console.log(`  or, for the ${sf.series} series: ${f.seriesSuggestions[i] ?? `lower bound ${sf.floor} (no rewrite verified)`} (${py.slice(2)}${py === '' ? '' : '; '}still admits ${rest.length} known-vulnerable newer ${rest.length === 1 ? 'version' : 'versions'}: ${summarize(rest)})`)
       })
     } else {
-      console.log(`  the newest admitted version is vulnerable; ${a.nextSafeOutside !== null ? `the next safe version, ${a.nextSafeOutside}${a.requiresPython !== null ? ` (Requires-Python ${a.requiresPython})` : ''}, is outside the range` : 'no safe newer version is published'}`)
+      console.log(`  the newest admitted version is vulnerable; ${a.nextSafeOutside !== null ? `the next safe version, ${a.nextSafeOutside}${python(a.requiresPython, a.pythonsDropped)}, is outside the range` : 'no safe newer version is published'}`)
     }
     if (a.unevaluated.length > 0) console.log(`  could not evaluate: ${a.unevaluated.join(', ')}`)
   }
@@ -111,6 +120,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   const at = (file: string): string => resolve(cwd, file)
   let json = false
   let skipDev = false
+  let python: string | undefined
   const ignore: string[] = []
   let sarif = false
   let fix = false
@@ -123,6 +133,11 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
     else if (arg === '--json') json = true
     else if (arg === '--sarif') sarif = true
     else if (arg === '--skip-dev') skipDev = true
+    else if (arg === '--python' || arg.startsWith('--python=')) {
+      const value = arg === '--python' ? argv[++i] : arg.slice('--python='.length)
+      if (value === undefined || value.trim() === '' || !ecosystems.PyPI.isValidRange(value)) { console.error(`--python needs a version specifier such as ">=3.9"\n${USAGE}`); return 2 }
+      python = value.trim()
+    }
     else if (arg === '--ignore' || arg.startsWith('--ignore=')) {
       const value = arg === '--ignore' ? argv[++i] : arg.slice('--ignore='.length)
       if (value === undefined || value.trim() === '' || value.startsWith('-')) { console.error(`--ignore needs an advisory id\n${USAGE}`); return 2 }
@@ -177,6 +192,10 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   // Development sections: what only the project's own developers install.
   const DEV_WORDS = 'dev|develop|development|devDependencies|require-dev|dev-packages|dev-dependencies|dev_dependencies|add_development_dependency|test|tests|testing|doc|docs|documentation|lint|linting|typing|types|style|check|ci'
   const isDev = (section: string): boolean => new RegExp(`(^|[.\\s_:,()-])(${DEV_WORDS})([.\\s_:,()-]|$)`, 'i').test(section)
+  // --python: the project's Python versions, for declarations whose manifest does not say (requirements files, Pipfile).
+  if (python !== undefined) {
+    for (const d of declared) if (d.ecosystem === 'PyPI' && d.context?.projectPython === undefined) d.context = { ...(d.context ?? {}), projectPython: python }
+  }
   const audited = skipDev ? declared.filter((d) => !isDev(d.section)) : declared
   const report = await auditDeclared(audited, skipDev ? skipped.filter((d) => !isDev(d.section)) : skipped, options.sources ?? onlineSources(), { ignore })
   report.unreadable = unreadableFiles

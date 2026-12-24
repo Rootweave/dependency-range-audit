@@ -112,3 +112,13 @@ test('review 7: --ignore without manifests, --ignore lists, --, dev groups in Ge
   assert.equal(broken.code, 2)
   assert.match(broken.out, /pyproject\.toml\n {2}error: Invalid TOML document[^\n]*\n\n1 ranges audited, 1 admit known-vulnerable versions, 0 declarations skipped, 1 errors\./)
 })
+
+test('--python for requirements files', async () => {
+  const py = { ...sources, versions: async () => versions.map((v) => ({ ...v, requiresPython: v.version >= '2' ? '>=3.10' : '>=3.6' })) }
+  const cwd = mkdtempSync(join(tmpdir(), 'dra-py-'))
+  writeFileSync(join(cwd, 'requirements.txt'), 'pkg>=1.0\n')
+  const out = []
+  await runCli(['--python', '>=3.8', 'requirements.txt'], { sources: py, cwd, out: (l) => out.push(l), err: () => {} })
+  assert.match(out.join('\n'), /smallest safe lower bound: 2\.0\.0 \(Requires-Python >=3\.10; drops Python 3\.8, 3\.9, which the project supports\)/)
+  assert.equal(await runCli(['--python', 'nonsense', 'requirements.txt'], { sources: py, cwd, out: () => {}, err: () => {} }), 2)
+})

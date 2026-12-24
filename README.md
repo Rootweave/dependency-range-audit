@@ -166,6 +166,17 @@ do not install. A section is recognized by its name only.
 `--ignore` leaves out an advisory you have assessed, by its id or any of its
 aliases (repeatable, or comma-separated).
 
+For PyPI, a raised lower bound can require a newer Python than the project
+supports. The report gives each suggested release's Requires-Python and the
+Python versions it would drop, compared with the project's `requires-python`
+(or Poetry's `python` dependency); for requirements files and Pipfiles,
+give it with `--python ">=3.8"`:
+
+```
+pyproject.toml:4 [project.dependencies] requests>=2.20
+  smallest safe lower bound: 2.33.0 (Requires-Python >=3.10; drops Python 3.8, 3.9, which the project supports)
+```
+
 Manifests: `package.json` (dependencies, devDependencies,
 optionalDependencies, peerDependencies; `npm:` aliases), `pyproject.toml`
 (`[project]` dependencies and optional-dependencies, `[dependency-groups]`,

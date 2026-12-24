@@ -3,6 +3,7 @@ import semver from 'semver'
 import { parse as parseToml } from 'smol-toml'
 import { parseRequirement } from './pypi/requirement.js'
 import { ecosystems, poetry } from './ecosystems.js'
+import { poetryToPep440 } from './pypi/poetry.js'
 const poetryValid = (r: string): boolean => poetry.isValidRange(r)
 import { parseGemComparator } from './rubygems/requirement.js'
 
@@ -27,7 +28,7 @@ export interface Declared {
   /** A dialect of the ecosystem's range syntax: Poetry's constraints in pyproject.toml. */
   flavor?: 'poetry'
   /** What the manifest says beyond the range (minimum-stability, allow-prereleases). */
-  context?: { minimumStability?: string, allowPrereleases?: boolean }
+  context?: { minimumStability?: string, allowPrereleases?: boolean, projectPython?: string }
 }
 
 export interface Skipped {
@@ -245,6 +246,18 @@ export function readPyproject (content: string, file: string): ManifestEntries {
         })
       }
     }
+  }
+  // The project's own Python versions: [project] requires-python, or Poetry's python dependency.
+  let projectPython: string | undefined = typeof project?.['requires-python'] === 'string' ? project['requires-python'] as string : undefined
+  const poetryPython = table(table(table(data.tool)?.poetry)?.dependencies)?.python
+  if (projectPython === undefined && typeof poetryPython === 'string') {
+    try {
+      const alts = poetry.alternatives?.(poetryPython).length === 1 ? poetryToPep440(poetryPython) : []
+      if (alts.length === 1) projectPython = alts[0]
+    } catch {}
+  }
+  if (projectPython !== undefined) {
+    for (const d of out.declared) d.context = { ...(d.context ?? {}), projectPython }
   }
   return out
 }

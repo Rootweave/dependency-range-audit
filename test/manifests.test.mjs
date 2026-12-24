@@ -258,3 +258,10 @@ test('review 6: Poetry 2 with [project], version-less tables, source, allow-prer
   assert.equal(f.skipped.length, 2)
   assert.equal(readManifest('pkg>=1\n', 'REQUIREMENTS.TXT').declared.length, 1)
 })
+
+test('pyproject.toml: the project\'s Python versions go with its declarations', () => {
+  const pep621 = readPyproject('[project]\nrequires-python = ">=3.9"\ndependencies = ["a>=1"]\n', 'pyproject.toml')
+  assert.deepEqual(pep621.declared[0].context, { projectPython: '>=3.9' })
+  const poetryFile = readPyproject('[tool.poetry.dependencies]\npython = "^3.10"\nb = { version = "^1.0", allow-prereleases = true }\n', 'pyproject.toml')
+  assert.deepEqual(poetryFile.declared[0].context, { allowPrereleases: true, projectPython: '>=3.10,<4' })
+})

@@ -28,6 +28,8 @@ export interface AuditContext {
   minimumStability?: string
   /** Pre-releases are candidates too (Poetry's allow-prereleases, pipenv's allow_prereleases, pip's --pre). */
   allowPrereleases?: boolean
+  /** PyPI: the project's own requires-python, to tell which Python versions a raised bound would drop. */
+  projectPython?: string
 }
 
 export interface Ecosystem {
