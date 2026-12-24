@@ -45,6 +45,9 @@ function candidates (content: string, file: string, finding: Finding): Edit[] {
     for (const [from, to] of [[`"${range}"`, `"${next}"`], [`'${range}'`, `'${next}'`], [`>${range}<`, `>${next}<`]] as const) {
       for (const at of occurrences(content, from)) edits.push({ start: at, end: at + from.length, replacement: to })
     }
+  } else if (base === 'go.mod') {
+    // "module version", in a require line or block; verification finds the one of this requirement.
+    for (const at of occurrences(content, text)) edits.push({ start: at, end: at + text.length, replacement: suggestion })
   } else if (base === 'Pipfile') {
     // The version string ("*" for any version); verification finds the one of this package.
     const range = finding.declared.range === '' ? '*' : finding.declared.range

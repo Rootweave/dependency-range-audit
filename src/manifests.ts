@@ -6,9 +6,10 @@ import { ecosystems, poetry } from './ecosystems.js'
 import { poetryToPep440 } from './pypi/poetry.js'
 const poetryValid = (r: string): boolean => poetry.isValidRange(r)
 import { parseGemComparator } from './rubygems/requirement.js'
+import { isValidGoVersion } from './golang/semver.js'
 
 export interface Declared {
-  ecosystem: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet'
+  ecosystem: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet' | 'Go'
   /** The registry name. */
   name: string
   /** The range in the ecosystem's syntax ("" for any version). */
@@ -772,19 +773,74 @@ export function readMsbuild (content: string, file: string): ManifestEntries {
   return out
 }
 
+/**
+ * go.mod: require directives (single lines and blocks). A requirement is a minimum version. Modules that a replace
+ * directive points elsewhere are skipped; `// indirect` requirements are audited too (in their own section).
+ */
+export function readGoMod (content: string, file: string): ManifestEntries {
+  const out: ManifestEntries = { declared: [], skipped: [] }
+  const lines = content.split(/\r?\n/)
+  const code = (l: string): string => {
+    const c = l.indexOf('//')
+    return (c < 0 ? l : l.slice(0, c)).trim()
+  }
+  const unquote = (s: string): string => (s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s.startsWith('`') && s.endsWith('`') ? s.slice(1, -1) : s)
+  // replace OLD [VERSION] => NEW [VERSION]: OLD (in every version, or in that one) comes from elsewhere.
+  const replaced = new Map<string, string | null>()
+  let block: string | null = null
+  const requires: Array<{ module: string, version: string, line: number, indirect: boolean, raw: string }> = []
+  lines.forEach((raw, i) => {
+    const c = code(raw)
+    if (block !== null) {
+      if (c === ')') { block = null; return }
+      if (c === '') return
+      handle(block, c, raw, i + 1)
+      return
+    }
+    const m = /^(require|replace|exclude|retract)\s*\($/.exec(c)
+    if (m !== null) { block = m[1] as string; return }
+    const d = /^(require|replace)\s+(.+)$/.exec(c)
+    if (d !== null) handle(d[1] as string, d[2] as string, raw, i + 1)
+  })
+  function handle (kind: string, body: string, raw: string, line: number): void {
+    const parts = body.split(/\s+/)
+    if (kind === 'replace') {
+      const arrow = parts.indexOf('=>')
+      if (arrow < 1) return
+      replaced.set(unquote(parts[0] as string), arrow === 2 ? parts[1] as string : null)
+      return
+    }
+    if (kind !== 'require' || parts.length !== 2) return
+    requires.push({ module: unquote(parts[0] as string), version: unquote(parts[1] as string), line, indirect: /\/\/\s*indirect\b/.test(raw), raw: body })
+  }
+  for (const r of requires) {
+    const section = r.indirect ? 'require (indirect)' : 'require'
+    const text = `${r.module} ${r.version}`
+    const rep = replaced.get(r.module)
+    if (rep !== undefined && (rep === null || rep === r.version)) {
+      out.skipped.push({ file, section, line: r.line, text, reason: 'replaced by a replace directive' })
+      continue
+    }
+    if (!isValidGoVersion(r.version)) { out.skipped.push({ file, section, line: r.line, text, reason: 'not a module version' }); continue }
+    out.declared.push({ ecosystem: 'Go', name: r.module, range: r.version, file, section, line: r.line, text, withRange: (v) => `${r.module} ${v}` })
+  }
+  return out
+}
+
 export function readManifest (content: string, file: string): ManifestEntries {
   const original = file.replace(/^.*[\\/]/, '')
   const lower = original.toLowerCase()
   // File names are matched without regard to case (as on case-insensitive file systems).
-  const canonical = ['package.json', 'pyproject.toml', 'Cargo.toml', 'composer.json', 'Pipfile', 'Gemfile', 'gems.rb']
+  const canonical = ['package.json', 'pyproject.toml', 'Cargo.toml', 'composer.json', 'Pipfile', 'Gemfile', 'gems.rb', 'go.mod']
   const base = canonical.find((n) => n.toLowerCase() === lower) ?? original
   if (base === 'Cargo.toml') return readCargoToml(content, file)
   if (base === 'composer.json') return readComposerJson(content, file)
   if (base === 'Pipfile') return readPipfile(content, file)
+  if (base === 'go.mod') return readGoMod(content, file)
   if (base === 'Gemfile' || base === 'gems.rb' || base.endsWith('.gemspec')) return readGemfile(content, file)
   if (/\.(cs|fs|vb)proj$|\.(props|targets)$/i.test(base)) return readMsbuild(content, file)
   if (base === 'package.json') return readPackageJson(content, file)
   if (base === 'pyproject.toml') return readPyproject(content, file)
   if (/\.(txt|in)$/i.test(base)) return readRequirementsTxt(content, file)
-  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml, Pipfile, Cargo.toml, composer.json, Gemfile, *.gemspec, an MSBuild project file or a requirements .txt/.in file)`)
+  throw new Error(`${file}: unknown manifest type (expected package.json, pyproject.toml, Pipfile, go.mod, Cargo.toml, composer.json, Gemfile, *.gemspec, an MSBuild project file or a requirements .txt/.in file)`)
 }

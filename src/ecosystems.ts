@@ -3,6 +3,7 @@ import semver from 'semver'
 import { filterVersions, isPinned, matchesClause, namesPrerelease, parseSpecifiers, type Clause } from './pypi/specifier.js'
 import { poetryToPep440 } from './pypi/poetry.js'
 import { node, php, python, rust, type Platform } from './platforms.js'
+import { compareGoVersions, isValidGoVersion, parseGoVersion } from './golang/semver.js'
 import { compareParsed, compareVersions as comparePep440, isPrerelease, parseVersion, type Pep440Version } from './pypi/version.js'
 import { normalizeName as normalizePypiName } from './pypi/requirement.js'
 import { compareNuGet, isNuGetPrerelease, matchesFloat, nugetAdmits, parseNuGetRange, parseNuGetVersion, type NuGetRange } from './nuget/version.js'
@@ -38,7 +39,7 @@ export interface AuditContext {
 
 export interface Ecosystem {
   /** The OSV ecosystem name. */
-  osv: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet'
+  osv: 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet' | 'Go'
   normalizeName: (name: string) => string
   isValid: (version: string) => boolean
   compare: (a: string, b: string) => number
@@ -746,4 +747,51 @@ export const poetry: Ecosystem = {
   alternatives: splitBars
 }
 
-export const ecosystems = { PyPI: pypi, npm, 'crates.io': cargo, Packagist: packagist, RubyGems: rubygems, NuGet: nuget } as const
+// --- Go modules ---
+
+/**
+ * OSV writes Go versions without the "v" that go.mod and the module proxy use, and some records have release numbers
+ * with leading zeros ("19.03.9", Docker's calendar versions), which osv.dev reads as numbers (19.3.9).
+ */
+const withV = (v: string): string => {
+  if (!/^[0-9]/.test(v)) return v
+  const m = /^([0-9]+(?:\.[0-9]+){0,2})(.*)$/.exec(v) as RegExpExecArray
+  return 'v' + (m[1] as string).split('.').map((n) => n.replace(/^0+(?=[0-9])/, '')).join('.') + (m[2] as string)
+}
+const goCompare = (a: string, b: string): number => compareGoVersions(withV(a), withV(b))
+const goPre = (v: string): boolean => (parseGoVersion(withV(v))?.pre.length ?? 0) > 0
+
+/**
+ * A go.mod requirement is a minimum: minimum version selection gives a build the highest version that any module in
+ * it requires. Admitted: the required version itself and the released (non-pre-release) versions above it.
+ */
+function goAdmitted (range: string, published: PublishedVersion[]): string[] {
+  const required = range.trim()
+  if (!isValidGoVersion(required)) throw new Error(`invalid Go module version ${JSON.stringify(range)}`)
+  const out = new Set(published.map((p) => p.version).filter((v) => isValidGoVersion(v) && !goPre(v) && goCompare(v, required) >= 0))
+  out.add(required)
+  return sortAscending(golang, [...out])
+}
+
+export const golang: Ecosystem = {
+  osv: 'Go',
+  normalizeName: (name) => name,
+  isValid: (v) => isValidGoVersion(withV(v)),
+  compare: goCompare,
+  same: (a, b) => isValidGoVersion(withV(a)) && isValidGoVersion(withV(b)) && goCompare(a, b) === 0,
+  isPrerelease: goPre,
+  isValidRange: (range) => isValidGoVersion(range.trim()),
+  series: (v) => {
+    const p = parseGoVersion(withV(v))
+    return p === null ? v : `v${p.major}.${p.minor}`
+  },
+  admitted: goAdmitted,
+  // The raised requirement is the floor itself (a published release, so admitted after the raise exactly as before).
+  raiseFloor: (range, floor, published) => {
+    if (!isValidGoVersion(floor) || goPre(floor)) return null
+    const expected = goAdmitted(range, published).filter((v) => goCompare(v, floor) >= 0)
+    return sameList(goAdmitted(floor, published), expected) ? floor : null
+  }
+}
+
+export const ecosystems = { PyPI: pypi, npm, 'crates.io': cargo, Packagist: packagist, RubyGems: rubygems, NuGet: nuget, Go: golang } as const

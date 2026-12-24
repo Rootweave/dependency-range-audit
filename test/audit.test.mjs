@@ -352,3 +352,17 @@ test('review 8: the dropped list covers every release the raised range admits', 
   assert.equal(a.safeFloor, '1.8.0')
   assert.deepEqual(a.platformsDropped, [])
 })
+
+test('Go modules: a requirement is a minimum; OSV versions without "v" and with leading zeros', async () => {
+  const { golang, goEscape } = await import('../dist/index.js')
+  const versions = pub('v1.6.0', 'v1.7.0', 'v1.8.0', 'v1.9.0-rc.1', 'v1.9.1', 'v2.0.0+incompatible')
+  const records = [{ id: 'A', affected: [{ package: { ecosystem: 'Go', name: 'm' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.9.1' }] }] }] }]
+  const a = auditRange(golang, 'm', 'v1.7.0', versions, records)
+  assert.deepEqual(a.admitted, ['v1.7.0', 'v1.8.0', 'v1.9.1', 'v2.0.0+incompatible'])
+  assert.equal(a.rewritten, 'v1.9.1')
+  const pseudo = auditRange(golang, 'm', 'v0.0.0-20210107192922-496545a6307b', pub('v0.1.0'), [])
+  assert.deepEqual(pseudo.admitted, ['v0.0.0-20210107192922-496545a6307b', 'v0.1.0'])
+  const docker = [{ id: 'D', affected: [{ package: { ecosystem: 'Go', name: 'm' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '19.03.0' }, { fixed: '23.0.15' }] }] }] }]
+  assert.deepEqual(auditRange(golang, 'm', 'v1.0.0', pub('v1.0.0', 'v20.10.0+incompatible', 'v24.0.0+incompatible'), docker).vulnerable.map((v) => v.version), ['v20.10.0+incompatible'])
+  assert.equal(goEscape('github.com/BurntSushi/toml'), 'github.com/!burnt!sushi/toml')
+})

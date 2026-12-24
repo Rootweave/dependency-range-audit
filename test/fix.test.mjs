@@ -104,3 +104,12 @@ test('pyproject.toml: Poetry constraints', async () => {
   const r = await fix(content, 'pyproject.toml')
   assert.equal(r.content, '[tool.poetry.dependencies]\npython = "^3.10"\npkg = "^1.0"\nother = { version = ">=2.0.0", optional = true }\n')
 })
+
+test('go.mod: single-line and block requirements; a comment with the same text is not touched', async () => {
+  const content = 'module x\n\n// was: example.com/m v1.0.0\nrequire example.com/m v1.0.0\nrequire (\n\texample.com/n v1.0.0 // indirect\n)\n'
+  const goSources = { versions: async () => ['v1.0.0', 'v1.5.0', 'v2.0.0', 'v2.1.0'].map((version) => ({ version })), advisories: sources.advisories }
+  const { declared, skipped } = readManifest(content, 'go.mod')
+  const report = await auditDeclared(declared, skipped, goSources)
+  const r = applyFixes(content, 'go.mod', report.findings)
+  assert.equal(r.content, 'module x\n\n// was: example.com/m v1.0.0\nrequire example.com/m v2.0.0\nrequire (\n\texample.com/n v2.0.0 // indirect\n)\n')
+})

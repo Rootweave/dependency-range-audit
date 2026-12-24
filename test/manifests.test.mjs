@@ -283,3 +283,19 @@ test('review 8: markers, Poetry python keys, Cargo workspace rust-version, Pipfi
   const f = readPipfile('[packages]\na = ">=1"\n[requires]\npython_version = "3.11"\n', 'Pipfile')
   assert.deepEqual(f.declared[0].context, { projectPlatform: '==3.11.*' })
 })
+
+test('go.mod', async () => {
+  const { readGoMod } = await import('../dist/index.js')
+  const { declared, skipped } = readGoMod([
+    'module example.com/x', '', 'go 1.21', '',
+    'require github.com/a/b v1.2.3',
+    'require (', '\tgolang.org/x/net v0.10.0', '\tgolang.org/x/crypto v0.1.0 // indirect', '\texample.com/local v1.0.0', '\texample.com/pinned v1.1.0', ')',
+    'replace example.com/local => ../local',
+    'replace example.com/pinned v1.0.0 => example.com/fork v1.0.0'
+  ].join('\n'), 'go.mod')
+  assert.deepEqual(declared.map((d) => [d.section, d.name, d.range, d.line]), [
+    ['require', 'github.com/a/b', 'v1.2.3', 5], ['require', 'golang.org/x/net', 'v0.10.0', 7],
+    ['require (indirect)', 'golang.org/x/crypto', 'v0.1.0', 8], ['require', 'example.com/pinned', 'v1.1.0', 10]
+  ])
+  assert.deepEqual(skipped.map((s) => s.reason), ['replaced by a replace directive'])
+})

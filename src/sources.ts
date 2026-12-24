@@ -7,7 +7,7 @@ export interface Sources {
   advisories: (ecosystem: Ecosystem, name: string) => Promise<OsvRecord[]>
 }
 
-export type Ecosystem = 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet'
+export type Ecosystem = 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet' | 'Go'
 
 export class SourceError extends Error {
   override name = 'SourceError'
@@ -48,7 +48,7 @@ async function getText (fetchFn: Fetch, url: string): Promise<string | null> {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const response = await fetchFn(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(60_000) })
-      if (response.status === 404) return null
+      if (response.status === 404 || response.status === 410) return null
       if (response.status === 429 || response.status >= 500) {
         lastError = new SourceError(`${url}: HTTP ${response.status}`)
         await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt))
@@ -146,6 +146,14 @@ export function nugetVersions (data: unknown): PublishedVersion[] {
   return data.versions.filter((v): v is string => typeof v === 'string').map((version) => ({ version }))
 }
 
+/** The module proxy's escaping of a module path: each uppercase letter becomes "!" and the lowercase letter. */
+export const goEscape = (path: string): string => path.replace(/[A-Z]/g, (c) => `!${c.toLowerCase()}`)
+
+/** proxy.golang.org/MODULE/@v/list: the tagged versions, one per line (pseudo-versions are not listed). */
+export function goVersions (text: string): PublishedVersion[] {
+  return text.split('\n').map((l) => l.trim()).filter((l) => l !== '').map((version) => ({ version }))
+}
+
 /** The crates.io sparse index: one JSON object per line, with `vers` and `yanked`. */
 export function cratesVersions (text: string): PublishedVersion[] {
   const out: PublishedVersion[] = []
@@ -175,6 +183,7 @@ export interface OnlineOptions {
   packagist?: string
   rubygems?: string
   nuget?: string
+  goProxy?: string
 }
 
 export function onlineSources (options: OnlineOptions = {}): Sources {
@@ -186,6 +195,7 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
   const packagistRepo = options.packagist ?? 'https://repo.packagist.org'
   const rubygemsApi = options.rubygems ?? 'https://rubygems.org'
   const nugetApi = options.nuget ?? 'https://api.nuget.org/v3-flatcontainer'
+  const goProxy = options.goProxy ?? 'https://proxy.golang.org'
   const versionCache = new Map<string, Promise<PublishedVersion[]>>()
   const advisoryCache = new Map<string, Promise<OsvRecord[]>>()
   return {
@@ -193,7 +203,9 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
       const key = `${ecosystem}\0${name}`
       let p = versionCache.get(key)
       if (p === undefined) {
-        p = ecosystem === 'NuGet'
+        p = ecosystem === 'Go'
+          ? getText(fetchFn, `${goProxy}/${goEscape(name).split('/').map(encodeURIComponent).join('/')}/@v/list`).then((t) => (t === null ? [] : goVersions(t)))
+          : ecosystem === 'NuGet'
           ? getJson(fetchFn, `${nugetApi}/${encodeURIComponent(name.toLowerCase())}/index.json`, {}, null).then((d) => (d === null ? [] : nugetVersions(d)))
           : ecosystem === 'RubyGems'
           ? getJson(fetchFn, `${rubygemsApi}/api/v1/versions/${encodeURIComponent(name)}.json`, {}, null).then((d) => (d === null ? [] : rubygemsVersions(d)))

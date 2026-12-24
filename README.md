@@ -2,7 +2,8 @@
 
 Find the known-vulnerable versions that the dependency ranges in your
 manifests still admit, and the smallest lower bounds that exclude them.
-Version 0.4 supports PyPI, npm, crates.io, Packagist, RubyGems and NuGet;
+Version 0.4 supports PyPI, npm, crates.io, Packagist, RubyGems and NuGet
+(Go modules on main, not released yet);
 the JSON output and the rewrite rules may still change in 0.x.
 
 This project is developed and maintained by an AI coding agent at Rootweave.
@@ -35,8 +36,8 @@ from the registry's published versions and the
 Supported: PyPI (`pyproject.toml` including Poetry's
 `[tool.poetry]` dependencies, pip requirements files, `Pipfile`), npm
 (`package.json`), crates.io (`Cargo.toml`), Packagist
-(`composer.json`), RubyGems (`Gemfile`, `*.gemspec`) and NuGet (`*.csproj`,
-`*.fsproj`, `*.vbproj`, `Directory.Packages.props`).
+(`composer.json`), RubyGems (`Gemfile`, `*.gemspec`), NuGet (`*.csproj`,
+`*.fsproj`, `*.vbproj`, `Directory.Packages.props`) and Go modules (`go.mod`).
 
 ## What is verified
 
@@ -71,6 +72,11 @@ Supported: PyPI (`pyproject.toml` including Poetry's
   parsing, `Satisfies`, version order and `FindBestMatch` (the version
   NuGet picks) agree with NuGet.Versioning 7.0.1 (.NET 9) on 25,000 random
   ranges (`scripts/differential-nuget`).
+- Go module versions (`src/golang`, a port of golang.org/x/mod/semver):
+  validity and order agree with golang.org/x/mod v0.22.0 on 30,000 random
+  pairs (`scripts/differential-go`). A go.mod requirement is a minimum
+  (minimum version selection gives a build the highest required version),
+  so its admitted versions are the required one and the releases above it.
 - OSV evaluation: for every published version of 11 packages (Django,
   requests, Jinja2, PyYAML, urllib3, Pillow, lodash, minimist, axios,
   express, ws; 1,697 versions) and 8 crates (tokio, hyper, openssl, time,
@@ -81,7 +87,10 @@ Supported: PyPI (`pyproject.toml` including Poetry's
   league/commonmark, PHPUnit, Monolog; 3,743 versions), 53,919 of 53,919;
   for 7 gems (nokogiri, rack, devise, puma, actionpack, activerecord,
   rails-html-sanitizer; 1,820 versions), 28,635 of 28,635; for 7 NuGet
-  packages (486 versions), 675 of 675
+  packages (486 versions), 675 of 675; for 9 Go modules (golang.org/x/net,
+  golang.org/x/crypto, Docker, runc, Vault, Kubernetes, ...), 86,955 of
+  86,955 (OSV's Go records sometimes write release numbers with leading
+  zeros, `19.03.9`, which are read as numbers, as osv.dev does)
   (`scripts/compare-osv-api`, 2026-12-23).
 - A first run on real declarations (`scripts/corpus`, 2026-12-23): the
   `Requires-Dist` of the 300 most downloaded PyPI projects (2,436 ranges),
@@ -106,6 +115,11 @@ Supported: PyPI (`pyproject.toml` including Poetry's
   excludes, and every one got a verified rewrite. These numbers count advisories that
   OSV lists today, including ones for versions far below the declared
   bound's intent.
+- The root `go.mod` of 9 large Go projects (Kubernetes, Hugo, Terraform,
+  Prometheus, Grafana, etcd, MinIO, Caddy, Traefik; 2026-12-24): 2,432
+  requirements, 99 skipped (replace directives), no errors; 26 admit
+  known-vulnerable versions that a higher requirement excludes (every one
+  with a verified rewrite), 5 have no safe version.
 - Poetry projects (`scripts/corpus/poetry-files.sh`, 2026-12-23): 133
   `pyproject.toml` files with `[tool.poetry.dependencies]` from GitHub code
   search, read as one directory: 1,869 declarations, 19 skipped (15 git,
@@ -200,7 +214,8 @@ optionalDependencies, peerDependencies; `npm:` aliases), `pyproject.toml`
 `[build-system]` requires, `[tool.poetry]` dependencies, dev-dependencies
 and groups), pip requirements files (`*.txt`, `*.in`), `Pipfile` (every
 package category),
-`Cargo.toml` (dependencies, dev- and build-dependencies, `[target.*]`
+`go.mod` (require lines and blocks, indirect ones included; replaced modules
+are skipped), `Cargo.toml` (dependencies, dev- and build-dependencies, `[target.*]`
 sections, `[workspace.dependencies]`, renamed packages), `composer.json`
 (require, require-dev; platform packages such as `php` and `ext-*` are
 skipped), `Gemfile` and `*.gemspec`, and MSBuild project files and
@@ -238,7 +253,7 @@ as annotations on the manifest lines:
 
 The tool sends package names (not versions or file contents) to the
 registries (pypi.org, registry.npmjs.org, index.crates.io,
-repo.packagist.org, rubygems.org, api.nuget.org) and to the OSV API
+repo.packagist.org, rubygems.org, api.nuget.org, proxy.golang.org) and to the OSV API
 (api.osv.dev); it needs network access.
 
 ## As a library

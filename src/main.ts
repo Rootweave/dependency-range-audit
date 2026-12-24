@@ -12,7 +12,7 @@ import { onlineSources, type Sources } from './sources.js'
 const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [--skip-dev] [--ignore ID] [--python SPEC] [MANIFEST | DIRECTORY | PACKAGE-URL ...]
 
 Audits the version ranges declared in package.json, pyproject.toml, pip
-requirements files, Cargo.toml, composer.json, Gemfile, *.gemspec and MSBuild
+requirements files, Pipfile, go.mod, Cargo.toml, composer.json, Gemfile, *.gemspec and MSBuild
 project files (*.csproj, Directory.Packages.props) against OSV advisories. A DIRECTORY stands for the manifests in its tree (without
 node_modules, virtual environments, site-packages, vendor, target, build,
 dist, bin, obj and hidden directories). Use -- before a manifest whose name
@@ -91,7 +91,7 @@ function printText (report: Report, out: (line: string) => void): void {
   console.log(`\n${report.findings.length} ranges audited, ${bad} admit known-vulnerable versions, ${report.skipped.length} declarations skipped, ${report.errors.length + unreadable.length} errors.`)
 }
 
-const MANIFEST = /^(package\.json|pyproject\.toml|Cargo\.toml|composer\.json|Gemfile|gems\.rb|Directory\.Packages\.props|Pipfile|requirements[\w.-]*\.(txt|in)|.+\.(csproj|fsproj|vbproj|gemspec))$/i
+const MANIFEST = /^(package\.json|pyproject\.toml|go\.mod|Cargo\.toml|composer\.json|Gemfile|gems\.rb|Directory\.Packages\.props|Pipfile|requirements[\w.-]*\.(txt|in)|.+\.(csproj|fsproj|vbproj|gemspec))$/i
 // Directories of installed or built dependencies, virtual environments and version control.
 // (Listed in the usage text; keep both in step.)
 const SKIP = new Set(['node_modules', 'bower_components', '.git', '.hg', '.svn', '.venv', 'venv', '.tox', '.nox', '__pycache__',
@@ -178,7 +178,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   }
   if (files.length === 0 && named) return 2
   if (files.length === 0) {
-    for (const f of ['package.json', 'pyproject.toml', 'requirements.txt', 'Pipfile', 'Cargo.toml', 'composer.json', 'Gemfile', 'Directory.Packages.props']) if (existsSync(at(f))) files.push(f)
+    for (const f of ['package.json', 'pyproject.toml', 'requirements.txt', 'Pipfile', 'go.mod', 'Cargo.toml', 'composer.json', 'Gemfile', 'Directory.Packages.props']) if (existsSync(at(f))) files.push(f)
     for (const f of readdirSync(cwd)) if (/\.(cs|fs|vb)proj$|\.gemspec$/i.test(f)) files.push(f)
     if (files.length === 0) { console.error(`no manifest found in the current directory\n${USAGE}`); return 2 }
   }
