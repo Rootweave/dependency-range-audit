@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Package URLs for NuGet, Go modules and Hex (`pkg:nuget/...`,
+  `pkg:golang/...`, `pkg:hex/...`).
 - Hex (Elixir): `mix.exs` dependency tuples (multi-line ones too), Elixir's
   requirement syntax as Hex's resolver uses it (pre-releases included), hex.pm
   versions (waiting for its rate limit), rewrites (`~> 1.6.0 and >= 1.6.19`)

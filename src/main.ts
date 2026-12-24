@@ -19,7 +19,8 @@ dist, bin, obj, testdata, Mix's deps and _build, and hidden directories). Use --
 starts with "-".
 Without arguments, uses the manifests in the current directory. A
 PACKAGE-URL (pkg:pypi/django@5.0, pkg:npm/express, pkg:cargo/tokio@1.40.0,
-pkg:composer/laravel/framework, pkg:gem/rails) audits the dependencies that
+pkg:composer/laravel/framework, pkg:gem/rails, pkg:nuget/Serilog,
+pkg:golang/github.com/gin-gonic/gin, pkg:hex/phoenix) audits the dependencies that
 release declares (its newest one without @VERSION).
 Exit status: 0 if no range admits a known-vulnerable version, 1 if one does,
 2 on errors. --fix writes the suggested ranges into the manifests: only
@@ -198,7 +199,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
       if (fix) console.error(`${file}: --fix does not apply to package URLs`)
       const ref = parsePackageUrl(file)
       if (ref === null) {
-        console.error(`${file}: not a package URL of a supported type (pypi, npm, cargo, composer, gem) with a valid name`)
+        console.error(`${file}: not a package URL of a supported type (pypi, npm, cargo, composer, gem, nuget, golang, hex) with a valid name`)
         unreadable++
         unreadableFiles.push({ file, error: 'not a package URL of a supported type with a valid name' })
         continue

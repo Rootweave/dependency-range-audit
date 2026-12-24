@@ -167,3 +167,31 @@ test('review 9: package URL parsing and published metadata', async () => {
   assert.equal(p.declared.length, 0)
   assert.match(p.skipped[0].reason, /no dependency metadata/)
 })
+
+test('package URLs for NuGet, Go and Hex', async () => {
+  const { parsePackageUrl, readPublished } = await import('../dist/index.js')
+  assert.deepEqual(parsePackageUrl('pkg:golang/github.com/gin-gonic/gin@v1.9.1'), { type: 'golang', name: 'github.com/gin-gonic/gin', version: 'v1.9.1' })
+  assert.deepEqual(parsePackageUrl('pkg:nuget/Newtonsoft.Json@13.0.1'), { type: 'nuget', name: 'Newtonsoft.Json', version: '13.0.1' })
+  assert.deepEqual(parsePackageUrl('pkg:hex/phoenix@1.7.0'), { type: 'hex', name: 'phoenix', version: '1.7.0' })
+  assert.equal(parsePackageUrl('pkg:golang/gin'), null)
+  const routes = (map) => async (url) => {
+    const body = map[url]
+    return body === undefined ? { ok: false, status: 404 } : { ok: true, status: 200, json: async () => body, text: async () => body }
+  }
+  const nuget = await readPublished({ type: 'nuget', name: 'Lib', version: '1.0.0' }, routes({
+    'https://api.nuget.org/v3/registration5-semver1/lib/1.0.0.json': { catalogEntry: 'https://api.nuget.org/v3/catalog0/data/x.json' },
+    'https://api.nuget.org/v3/catalog0/data/x.json': { dependencyGroups: [{ targetFramework: 'net8.0', dependencies: [{ id: 'Dep', range: '[1.2.0, )' }] }] }
+  }))
+  assert.deepEqual(nuget.declared.map((d) => [d.section, d.name, d.range]), [['dependencies (net8.0)', 'Dep', '[1.2.0, )']])
+  await assert.rejects(readPublished({ type: 'nuget', name: 'Lib', version: '1.0.0' }, routes({
+    'https://api.nuget.org/v3/registration5-semver1/lib/1.0.0.json': { catalogEntry: 'https://example.com/x.json' }
+  })), /unexpected NuGet registration data/)
+  const hexRel = await readPublished({ type: 'hex', name: 'phoenix', version: '1.7.0' }, routes({
+    'https://hex.pm/api/packages/phoenix/releases/1.7.0': { requirements: { jason: { requirement: '~> 1.0', optional: true }, plug: { requirement: '~> 1.14', optional: false } } }
+  }))
+  assert.deepEqual(hexRel.declared.map((d) => [d.section, d.name, d.range]), [['requirements (optional)', 'jason', '~> 1.0'], ['requirements', 'plug', '~> 1.14']])
+  const go = await readPublished({ type: 'golang', name: 'example.com/m', version: 'v1.0.0' }, routes({
+    'https://proxy.golang.org/example.com/m/@v/v1.0.0.mod': 'module example.com/m\n\nrequire example.com/dep v1.2.0\n'
+  }))
+  assert.deepEqual(go.declared.map((d) => [d.file, d.name, d.range, d.line]), [['pkg:golang/example.com/m@v1.0.0', 'example.com/dep', 'v1.2.0', 0]])
+})

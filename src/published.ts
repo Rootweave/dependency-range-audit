@@ -1,14 +1,14 @@
 // The declared dependencies of a published package version, read from its registry's metadata: an argument like
 // pkg:pypi/django@5.0 (a package URL) audits what that release declares.
-import { readComposerJson, readPackageJson, readRequirementList, type Declared, type ManifestEntries } from './manifests.js'
-import { cratesIndexPath, SourceError } from './sources.js'
+import { readComposerJson, readGoMod, readPackageJson, readRequirementList, type Declared, type ManifestEntries } from './manifests.js'
+import { cratesIndexPath, goEscape, SourceError } from './sources.js'
 import { compareVersions as compareCargo, isValidVersion as isValidCargo } from './cargo/semver.js'
 import { parseStability } from './composer/constraint.js'
 import { normalizeComposer } from './composer/version.js'
 
-export interface PackageRef { type: 'pypi' | 'npm' | 'cargo' | 'composer' | 'gem', name: string, version: string | null }
+export interface PackageRef { type: 'pypi' | 'npm' | 'cargo' | 'composer' | 'gem' | 'nuget' | 'golang' | 'hex', name: string, version: string | null }
 
-const TYPES = new Set(['pypi', 'npm', 'cargo', 'composer', 'gem'])
+const TYPES = new Set(['pypi', 'npm', 'cargo', 'composer', 'gem', 'nuget', 'golang', 'hex'])
 
 // Names as the registries accept them (also what keeps "..", "." and "/" out of the registry URLs).
 const NAMES: Record<PackageRef['type'], RegExp> = {
@@ -16,7 +16,10 @@ const NAMES: Record<PackageRef['type'], RegExp> = {
   npm: /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i,
   cargo: /^[A-Za-z][A-Za-z0-9_-]*$/,
   composer: /^[a-z0-9]([_.-]?[a-z0-9]+)*\/[a-z0-9](([_.]|-{1,2})?[a-z0-9]+)*$/i,
-  gem: /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+  gem: /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
+  nuget: /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/,
+  golang: /^[A-Za-z0-9._~+-]+(\/[A-Za-z0-9._~+-]+)+$/,
+  hex: /^[a-z][a-z0-9_]*$/
 }
 
 const decode = (s: string): string | null => {
@@ -47,7 +50,7 @@ export function parsePackageUrl (text: string): PackageRef | null {
   const path = rest.split('/').map(decode)
   if (path.some((p) => p === null || p === '' || p === '.' || p === '..' || /[/\\]/.test(p as string))) return null
   const parts = path as string[]
-  const name = type === 'npm' || type === 'composer' ? parts.join('/') : parts.length === 1 ? parts[0] as string : null
+  const name = type === 'npm' || type === 'composer' || type === 'golang' ? parts.join('/') : parts.length === 1 ? parts[0] as string : null
   if (name === null || !NAMES[type as PackageRef['type']].test(name)) return null
   if (type === 'composer' && parts.length !== 2) return null
   if (type === 'npm' && parts.length === 2 && !(parts[0] as string).startsWith('@')) return null
@@ -157,6 +160,9 @@ export async function readPublished (ref: PackageRef, fetchFn: typeof fetch = fe
     }
     return out
   }
+  if (ref.type === 'nuget') return readNuget(ref, fetchFn, label)
+  if (ref.type === 'golang') return readGolang(ref, fetchFn, label)
+  if (ref.type === 'hex') return readHex(ref, fetchFn, label)
   // gem
   const data = ref.version === null
     ? await get(`https://rubygems.org/api/v1/gems/${encodeURIComponent(ref.name)}.json`, fetchFn)
@@ -172,6 +178,66 @@ export async function readPublished (ref: PackageRef, fetchFn: typeof fetch = fe
       if (kind === 'development') { out.skipped.push({ file: label(version), section: 'add_development_dependency', line: 0, text: `${dep.name} ${dep.requirements}`, reason: 'a development dependency (not installed by the users of the gem)' }); continue }
       out.declared.push({ ecosystem: 'RubyGems', name: dep.name, range, file: label(version), section: kind === 'runtime' ? 'add_dependency' : 'add_development_dependency', line: 0, text: `${dep.name} ${dep.requirements}`, withRange: (r) => `${String(dep.name)} ${r}` })
     }
+  }
+  return out
+}
+
+async function readNuget (ref: PackageRef, fetchFn: typeof fetch, label: (v: string) => string): Promise<ManifestEntries> {
+  const id = ref.name.toLowerCase()
+  let version = ref.version
+  if (version === null) {
+    const index = await get(`https://api.nuget.org/v3-flatcontainer/${encodeURIComponent(id)}/index.json`, fetchFn)
+    const versions = isObject(index) && Array.isArray(index.versions) ? index.versions.filter((v): v is string => typeof v === 'string' && !v.includes('-')) : []
+    version = versions.at(-1) ?? null
+    if (version === null) throw new SourceError(`${ref.name}: no release on NuGet`)
+  }
+  const leaf = await get(`https://api.nuget.org/v3/registration5-semver1/${encodeURIComponent(id)}/${encodeURIComponent(version.toLowerCase())}.json`, fetchFn)
+  const catalog = isObject(leaf) ? leaf.catalogEntry : undefined
+  // The catalog entry is followed only on NuGet's own host.
+  if (typeof catalog !== 'string' || !catalog.startsWith('https://api.nuget.org/')) throw new SourceError(`${ref.name}: unexpected NuGet registration data`)
+  const entry = await get(catalog, fetchFn)
+  const out: ManifestEntries = { declared: [], skipped: [] }
+  const groups = isObject(entry) && Array.isArray(entry.dependencyGroups) ? entry.dependencyGroups as Array<Record<string, unknown>> : []
+  for (const g of groups) {
+    const section = typeof g.targetFramework === 'string' ? `dependencies (${g.targetFramework})` : 'dependencies'
+    for (const d of Array.isArray(g.dependencies) ? g.dependencies as Array<Record<string, unknown>> : []) {
+      if (typeof d.id !== 'string') continue
+      const range = typeof d.range === 'string' && d.range.trim() !== '' ? d.range : '0.0.0'
+      out.declared.push({ ecosystem: 'NuGet', name: d.id, range, file: label(version), section, line: 0, text: `${d.id} ${range}`, withRange: (r) => `${String(d.id)} ${r}` })
+    }
+  }
+  return out
+}
+
+async function readGolang (ref: PackageRef, fetchFn: typeof fetch, label: (v: string) => string): Promise<ManifestEntries> {
+  const base = `https://proxy.golang.org/${goEscape(ref.name).split('/').map(encodeURIComponent).join('/')}/@v`
+  let version = ref.version
+  if (version === null) {
+    const latest = await get(`${base.slice(0, -3)}/@latest`, fetchFn)
+    version = isObject(latest) && typeof latest.Version === 'string' ? latest.Version : null
+    if (version === null) throw new SourceError(`${ref.name}: no version on the module proxy`)
+  }
+  const mod = await get(`${base}/${encodeURIComponent(version)}.mod`, fetchFn, true) as string
+  const out = readGoMod(mod, label(version))
+  for (const d of out.declared) d.line = 0
+  for (const sk of out.skipped) sk.line = 0
+  return out
+}
+
+async function readHex (ref: PackageRef, fetchFn: typeof fetch, label: (v: string) => string): Promise<ManifestEntries> {
+  let version = ref.version
+  if (version === null) {
+    const pkg = await get(`https://hex.pm/api/packages/${encodeURIComponent(ref.name)}`, fetchFn)
+    version = isObject(pkg) && typeof pkg.latest_stable_version === 'string' ? pkg.latest_stable_version : null
+    if (version === null) throw new SourceError(`${ref.name}: no release on hex.pm`)
+  }
+  const release = await get(`https://hex.pm/api/packages/${encodeURIComponent(ref.name)}/releases/${encodeURIComponent(version)}`, fetchFn)
+  const requirements = isObject(release) && isObject(release.requirements) ? release.requirements : {}
+  const out: ManifestEntries = { declared: [], skipped: [] }
+  for (const [name, r] of Object.entries(requirements)) {
+    if (!isObject(r) || typeof r.requirement !== 'string') continue
+    const section = r.optional === true ? 'requirements (optional)' : 'requirements'
+    out.declared.push({ ecosystem: 'Hex', name, range: r.requirement, file: label(version), section, line: 0, text: `{:${name}, ${JSON.stringify(r.requirement)}}`, withRange: (x) => `{:${name}, ${JSON.stringify(x)}}` })
   }
   return out
 }
