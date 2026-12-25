@@ -68,8 +68,13 @@ test('a directory argument stands for the manifests in its tree', async () => {
 test('review 6: a broken manifest does not stop the others; files given twice are read once', async () => {
   const r = await run({ 'requirements.txt': 'pkg>=1.0\n', 'pyproject.toml': 'not toml [' }, ['.', 'requirements.txt'])
   assert.equal(r.code, 2)
-  assert.match(r.err, /pyproject\.toml/)
-  assert.match(r.out, /1 ranges audited/)
+  // Text mode lists the error once, in the report; with --json it also goes to stderr.
+  assert.equal(r.err, '')
+  assert.match(r.out, /pyproject\.toml\n {2}error: /)
+  assert.match(r.out, /1 range audited/)
+  const j = await run({ 'requirements.txt': 'pkg>=1.0\n', 'pyproject.toml': 'not toml [' }, ['--json', '.'])
+  assert.match(j.err, /^pyproject\.toml: /)
+  assert.equal(JSON.parse(j.out).unreadable[0].file, 'pyproject.toml')
 })
 
 test('--ignore (ids and aliases) and --skip-dev', async () => {
@@ -87,7 +92,7 @@ test('--ignore (ids and aliases) and --skip-dev', async () => {
   assert.equal((await go(['--ignore=GHSA-p', 'package.json'])).code, 1)
   const dev = await go(['--skip-dev', '--ignore=GHSA-p', 'package.json'])
   assert.equal(dev.code, 0)
-  assert.match(dev.out, /1 ranges audited/)
+  assert.match(dev.out, /1 range audited/)
   assert.equal((await go(['--ignore'])).code, 2)
 })
 
@@ -106,11 +111,11 @@ test('review 7: --ignore without manifests, --ignore lists, --, dev groups in Ge
   assert.equal((await go(['--ignore', '--json'])).code, 2)
   assert.equal((await go(['--', '-odd.txt'])).code, 0)
   const dev = await go(['--skip-dev', 'Gemfile'])
-  assert.match(dev.out, /1 ranges audited/)
+  assert.match(dev.out, /1 range audited/)
   writeFileSync(join(cwd, 'pyproject.toml'), 'broken [')
   const broken = await go(['requirements.txt', 'pyproject.toml'])
   assert.equal(broken.code, 2)
-  assert.match(broken.out, /pyproject\.toml\n {2}error: Invalid TOML document[^\n]*\n\n1 ranges audited, 1 admit known-vulnerable versions, 0 declarations skipped, 1 errors\./)
+  assert.match(broken.out, /pyproject\.toml\n {2}error: Invalid TOML document[^\n]*\n\n1 range audited, 1 admits known-vulnerable versions, 0 declarations skipped, 1 error\./)
 })
 
 test('--python for requirements files', async () => {
@@ -213,7 +218,9 @@ test('review 13: a pin on a removed vulnerable version sets exit status 1', asyn
   writeFileSync(join(cwd, 'package.json'), '{"dependencies": {"event-stream": "3.3.6"}}')
   const out = []
   assert.equal(await runCli(['package.json'], { sources: src, cwd, out: (l) => out.push(l), err: () => {} }), 1)
-  assert.match(out.join('\n'), /it admitted 1 known-vulnerable version the registry has since removed or yanked \(3\.3\.6; GHSA-x\)/)
+  assert.match(out.join('\n'), /admits only versions the registry has withdrawn\n/)
+  assert.match(out.join('\n'), /1 declaration admits only withdrawn vulnerable versions,/)
+  assert.match(out.join('\n'), /it admitted 1 known-vulnerable version the registry has since withdrawn \(removed 3\.3\.6; GHSA-x\)/)
 })
 
 test('withdrawn versions below the suggested floor get a short note; long advisory lists are cut', async () => {
@@ -233,13 +240,15 @@ test('withdrawn versions below the suggested floor get a short note; long adviso
   const below = await run(mk(false), ['requirements.txt'])
   assert.equal(below.code, 1)
   assert.match(below.out, /suggested: pkg>=2\.0/)
-  assert.match(below.out, /the suggested range also excludes 1 known-vulnerable version the registry has since removed or yanked \(1\.1\), which a lockfile from that time may hold\n/)
+  assert.match(below.out, /the suggested range also excludes 1 known-vulnerable version the registry has since withdrawn \(yanked 1\.1\), which a lockfile from that time may hold\n/)
   assert.doesNotMatch(below.out, /since-withdrawn/)
-  assert.equal(JSON.parse((await run(mk(false), ['--json', 'requirements.txt'])).out).findings[0].audit.removedExcluded, true)
-  assert.equal(JSON.parse((await run(mk(false), ['--sarif', 'requirements.txt'])).out).runs[0].results.filter((r) => r.ruleId === 'admitted-removed-versions' && /excludes them too/.test(r.message.text)).length, 1)
+  assert.equal(JSON.parse((await run(mk(false), ['--json', 'requirements.txt'])).out).findings[0].audit.withdrawnExcluded, true)
+  assert.equal(JSON.parse((await run(mk(false), ['--sarif', 'requirements.txt'])).out).runs[0].results.filter((r) => r.ruleId === 'admitted-withdrawn-versions' && /excludes them too/.test(r.message.text)).length, 1)
   const above = await run(mk(true), ['requirements.txt'])
-  assert.match(above.out, /it also admitted 2 known-vulnerable versions the registry has since removed or yanked \(1\.1, 2\.1; PYSEC-0, PYSEC-1, PYSEC-10, PYSEC-11, PYSEC-2, PYSEC-3, PYSEC-4, PYSEC-5, \.\.\. \(--json lists all\)\)/)
-  assert.match(above.out, /1 admitted since-withdrawn vulnerable versions,/)
+  assert.match(above.out, /it also admitted 2 known-vulnerable versions the registry has since withdrawn \(yanked 1\.1, 2\.1; PYSEC-0, PYSEC-1, PYSEC-10, PYSEC-11, PYSEC-2, PYSEC-3, PYSEC-4, PYSEC-5, \.\.\. \(--json lists all\)\)/)
+  assert.match(above.out, /1 declaration also admitted since-withdrawn vulnerable versions,/)
+  assert.match(above.out, /the suggested range still admits 1 of them: yanked 2\.1\n/)
+  assert.deepEqual(JSON.parse((await run(mk(true), ['--json', 'requirements.txt'])).out).findings[0].audit.stillWithdrawn, ['2.1'])
 })
 
 test('review 14: series and per-alternative suggestions are checked against withdrawn versions', async () => {
@@ -256,8 +265,20 @@ test('review 14: series and per-alternative suggestions are checked against with
   assert.equal(code, 1)
   const a = JSON.parse(out.join('\n')).findings[0].audit
   assert.equal(a.rewritten, '^2.5.0')
-  assert.equal(a.removedExcluded, true)
+  assert.equal(a.withdrawnExcluded, true)
   // "^1.1.0 || ^2.5.0" would admit the withdrawn 1.9.0: not offered.
   assert.equal(a.perAlternative, null)
   assert.deepEqual(a.seriesFloors.map((s) => [s.series, s.stillWithdrawn]), [['1.1', ['1.9.0']]])
+})
+
+test('review 15: no arguments find what "." finds in the directory; --version; --json with --sarif; --skip-dev count', async () => {
+  const none = await run({ 'requirements-dev.txt': 'pkg>=2.0\n', 'requirements.in': 'other>=2.0\n', 'gems.rb': "gem 'rack', '>= 2.0'\n" }, [])
+  assert.equal(none.code, 0)
+  assert.match(none.out, /3 ranges audited/)
+  const version = await run({}, ['--version'])
+  assert.equal(version.code, 0)
+  assert.match(version.out, /^\d+\.\d+\.\d+/)
+  assert.equal((await run({ 'requirements.txt': 'pkg>=2.0\n' }, ['--json', '--sarif'])).code, 2)
+  const dev = await run({ 'package.json': '{"dependencies": {"a": "^2.0.0"}, "devDependencies": {"b": "^2.0.0", "c": "^2.0.0"}}' }, ['--skip-dev'])
+  assert.match(dev.out, /1 range audited, .* 2 development declarations left out \(--skip-dev\)/)
 })

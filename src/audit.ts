@@ -9,6 +9,14 @@ export interface VulnerableVersion {
   advisories: string[]
 }
 
+export interface WithdrawnVersion extends VulnerableVersion {
+  /**
+   * 'removed': the registry no longer has it (it cannot be downloaded again); 'yanked': still downloadable, but
+   * resolvers skip it unless a lockfile or an exact pin names it.
+   */
+  withdrawn: 'removed' | 'yanked'
+}
+
 /**
  * Groups advisory ids that denote the same vulnerability (OSV `aliases`, e.g. a GHSA and a PYSEC record of one
  * CVE): one id per group, a GHSA id if the group has one.
@@ -85,12 +93,14 @@ export interface RangeAudit {
    * Known-vulnerable versions the range admits that the registry has withdrawn: removed (often malicious ones such as
    * event-stream 3.3.6) or yanked. Admitted while they were available, so a lockfile from that time may hold one.
    */
-  removedVulnerable: VulnerableVersion[]
+  withdrawnVulnerable: WithdrawnVersion[]
   /**
-   * For 'raise-floor' with a rewrite: `rewritten` admits none of the removedVulnerable versions (checked against
+   * For 'raise-floor' with a rewrite: `rewritten` admits none of the withdrawnVulnerable versions (checked against
    * them, as if they were published).
    */
-  removedExcluded: boolean
+  withdrawnExcluded: boolean
+  /** For 'raise-floor': the withdrawnVulnerable versions that `rewritten` still admits (all of them if not checked). */
+  stillWithdrawn: string[]
   /** Malicious-package advisories (OSV MAL- records) that cover every version of the package. */
   malicious: string[]
   /**
@@ -115,7 +125,7 @@ export interface SeriesFloor {
   platformsDropped: string[]
   /** Admitted versions at or above `floor` that are known to be vulnerable. */
   stillVulnerable: string[]
-  /** Withdrawn known-vulnerable versions (see RangeAudit.removedVulnerable) that `rewritten` still admits. */
+  /** Withdrawn known-vulnerable versions (see RangeAudit.withdrawnVulnerable) that `rewritten` still admits. */
   stillWithdrawn: string[]
 }
 
@@ -165,7 +175,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     }
   }
   const yanked = published.filter((p) => p.yanked === true).map((p) => p.version)
-  const removedVulnerable: VulnerableVersion[] = []
+  const withdrawnVulnerable: WithdrawnVersion[] = []
   // As if the withdrawn versions were (still, or no longer yanked) published.
   const withdrawn = new Set([...removed, ...yanked])
   const all = [...published.map((p) => (p.yanked === true ? { ...p, yanked: false } : p)), ...[...removed].map((version) => ({ version }))]
@@ -174,16 +184,16 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
       for (const v of eco.admitted(range, all, context)) {
         if (!withdrawn.has(v) || admitted.includes(v)) continue
         const ids = advisoriesOf(v)
-        if (ids.length > 0) removedVulnerable.push({ version: v, advisories: ids })
+        if (ids.length > 0) withdrawnVulnerable.push({ version: v, advisories: ids, withdrawn: removed.has(v) ? 'removed' : 'yanked' })
       }
     } catch {}
   }
   // The withdrawn vulnerable versions a suggested range still admits (null: it could not be evaluated).
   const withdrawnAdmittedBy = (candidate: string): string[] | null => {
-    if (removedVulnerable.length === 0) return []
+    if (withdrawnVulnerable.length === 0) return []
     try {
       const got = new Set(eco.admitted(candidate, all, context))
-      return removedVulnerable.map((v) => v.version).filter((v) => got.has(v))
+      return withdrawnVulnerable.map((v) => v.version).filter((v) => got.has(v))
     } catch {
       return null
     }
@@ -205,8 +215,9 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
   }).map((r) => r.id).sort()
   const result: RangeAudit = {
     status: 'ok',
-    removedVulnerable,
-    removedExcluded: false,
+    withdrawnVulnerable,
+    withdrawnExcluded: false,
+    stillWithdrawn: [],
     malicious,
     admitted,
     published: published.length,
@@ -292,13 +303,14 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
       series,
       floor: candidate,
       rewritten: seriesRewritten,
-      stillWithdrawn: seriesRewritten === null ? [] : withdrawnAdmittedBy(seriesRewritten) ?? removedVulnerable.map((v) => v.version),
+      stillWithdrawn: seriesRewritten === null ? [] : withdrawnAdmittedBy(seriesRewritten) ?? withdrawnVulnerable.map((v) => v.version),
       platformRequirement: platformOf(candidate),
       platformsDropped: droppedBy(admittedFrom(candidate)),
       stillVulnerable
     })
   }
   const rewritten = eco.raiseFloor(range, floor, published, context)
+  const stillWithdrawn = rewritten === null ? withdrawnVulnerable.map((v) => v.version) : withdrawnAdmittedBy(rewritten) ?? withdrawnVulnerable.map((v) => v.version)
   return {
     ...result,
     perAlternative: perAlternativeOf(rewritten),
@@ -306,7 +318,8 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     status: 'raise-floor',
     safeFloor: floor,
     rewritten,
-    removedExcluded: rewritten !== null && removedVulnerable.length > 0 && withdrawnAdmittedBy(rewritten)?.length === 0,
+    withdrawnExcluded: rewritten !== null && withdrawnVulnerable.length > 0 && stillWithdrawn.length === 0,
+    stillWithdrawn,
     platformRequirement: platformOf(floor),
     platformsDropped: droppedBy(admittedFrom(floor)),
     unevaluated: [...unevaluated].sort()

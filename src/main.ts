@@ -1,8 +1,9 @@
 // The command line: dependency-range-audit [--json | --sarif] [--fix] [MANIFEST ...]
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { applyFixes } from './fix.js'
 import { cachedSources } from './cache.js'
+import { createRequire } from 'node:module'
 import { toSarif } from './sarif.js'
 import { ecosystems } from './ecosystems.js'
 import { parsePackageUrl, readPublished, type PackageRef } from './published.js'
@@ -10,34 +11,52 @@ import { readManifest, type ManifestEntries, type Declared, type Skipped } from 
 import { auditDeclared, type Report } from './run.js'
 import { onlineSources, type Sources } from './sources.js'
 
-const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [--skip-dev] [--ignore ID] [--python SPEC]
-       [--cache DIR [--cache-ttl MINUTES]] [MANIFEST | DIRECTORY | PACKAGE-URL ...]
+const VERSION = (() => {
+  try { return String((createRequire(import.meta.url)('../package.json') as { version?: unknown }).version) } catch { return 'unknown' }
+})()
+
+const USAGE = `usage: dependency-range-audit [options] [MANIFEST | DIRECTORY | PACKAGE-URL ...]
 
 Audits the version ranges declared in package.json, pyproject.toml, pip
-requirements files, Pipfile, go.mod, mix.exs, Cargo.toml, composer.json, Gemfile, *.gemspec and MSBuild
-project files (*.csproj, Directory.Packages.props) against OSV advisories. A DIRECTORY stands for the manifests in its tree (without
-node_modules, virtual environments, site-packages, vendor, target, build,
-dist, bin, obj, testdata, deps and _build next to a mix.exs, and hidden
-directories). Use -- before a manifest whose name
-starts with "-".
-Without arguments, uses the manifests in the current directory. A
-PACKAGE-URL (pkg:pypi/django@5.0, pkg:npm/express, pkg:cargo/tokio@1.40.0,
-pkg:composer/laravel/framework, pkg:gem/rails, pkg:nuget/Serilog,
-pkg:golang/github.com/gin-gonic/gin, pkg:hex/phoenix) audits the dependencies that
-release declares (its newest one without @VERSION).
-Exit status: 0 if no range admits a known-vulnerable version, 1 if one does
-(or a dependency is a known-malicious package),
-2 on errors. --fix writes the suggested ranges into the manifests: only
-verified rewrites, and only edits after which the re-read manifest differs in
-that one declaration and nothing else. --sarif prints SARIF 2.1.0 (for code
-scanning) instead of the report. --skip-dev leaves out development sections
-(devDependencies, dev groups, require-dev, dev-packages, ...). --ignore ID
-(repeatable, or comma-separated) leaves out an advisory, given by its id or
-an alias such as its CVE id. --python SPEC (such as ">=3.9") gives the
-Python versions a project supports where its manifest does not say
-(requirements files, Pipfile); pyproject.toml's requires-python is read.
---cache DIR keeps registry and OSV answers in DIR for --cache-ttl minutes
-(default 60).`
+requirements files, Pipfile, go.mod, mix.exs, Cargo.toml, composer.json,
+Gemfile, *.gemspec and MSBuild files (*.csproj, *.fsproj, *.vbproj,
+Directory.Packages.props) against OSV advisories.
+
+Arguments:
+  MANIFEST      a manifest file (use -- before a name that starts with "-")
+  DIRECTORY     the manifests in its tree, without node_modules, virtual
+                environments, site-packages, vendor, target, build, dist,
+                bin, obj, testdata, hidden directories, and deps and _build
+                next to a mix.exs
+  PACKAGE-URL   the dependencies a published release declares, such as
+                pkg:pypi/django@5.0, pkg:npm/express, pkg:cargo/tokio@1.40.0,
+                pkg:composer/laravel/framework, pkg:gem/rails,
+                pkg:nuget/Serilog, pkg:golang/github.com/gin-gonic/gin,
+                pkg:hex/phoenix (the newest release without @VERSION)
+  (none)        the manifests in the current directory (not its subdirectories)
+
+Options:
+  --json             the report as JSON
+  --sarif            the report as SARIF 2.1.0, for code scanning
+  --fix              write verified suggested ranges into the manifests (an
+                     edit is kept only if the re-read manifest differs in that
+                     one declaration and nothing else)
+  --skip-dev         leave out development sections (devDependencies, dev
+                     groups, require-dev, dev-packages, ...)
+  --ignore ID        leave out an advisory, by its id or an alias such as its
+                     CVE id (repeatable, or comma-separated)
+  --python SPEC      the Python versions a project supports (such as ">=3.9")
+                     where its manifest does not say (requirements files,
+                     Pipfile); pyproject.toml's requires-python is read
+  --cache DIR        keep registry and OSV answers in DIR between runs
+  --cache-ttl MIN    how long cached answers are used, in minutes (default 60)
+  --version          print the version
+  -h, --help         print this text
+
+Exit status: 0 if nothing below applies; 1 if a range admits a known-vulnerable
+version, a dependency is a known-malicious package, or a declaration admits
+nothing but withdrawn (removed or yanked) vulnerable versions, such as a pin on
+one (ranges that also admit other versions get a note only); 2 on errors.`
 
 function summarize (versions: string[]): string {
   if (versions.length <= 6) return versions.join(', ')
@@ -45,13 +64,22 @@ function summarize (versions: string[]): string {
 }
 
 /** " (Requires-Python X; drops Python 3.8, 3.9, which the project supports)" or "" (per the ecosystem's platform). */
+/** Platform versions for text: a run of three or more consecutive minors of one major is shortened ("1.65 to 1.70"). */
+function platformList (versions: string[]): string {
+  const parsed = versions.map((v) => /^(\d+)\.(\d+)$/.exec(v))
+  if (versions.length >= 3 && parsed.every((m, i) => m !== null && m[1] === parsed[0]?.[1] && Number(m[2]) === Number(parsed[0]?.[2]) + i)) {
+    return `${versions[0] as string} to ${versions[versions.length - 1] as string}`
+  }
+  return versions.join(', ')
+}
+
 function python (requires: string | null, dropped: string[], ecosystem: keyof typeof ecosystems): string {
   const platform = ecosystems[ecosystem].platform
   if (requires === null || platform === undefined) return ''
-  return ` (${platform.label} ${requires}${dropped.length > 0 ? `; drops ${platform.name} ${dropped.join(', ')}, which the project supports` : ''})`
+  return ` (${platform.label} ${requires}${dropped.length > 0 ? `; drops ${platform.name} ${platformList(dropped)}, which the project supports` : ''})`
 }
 
-function printText (report: Report, out: (line: string) => void): void {
+function printText (report: Report, out: (line: string) => void, leftOut = 0): void {
   const console = { log: out }
   for (const f of report.findings) {
     const { declared: d, audit: a } = f
@@ -59,20 +87,31 @@ function printText (report: Report, out: (line: string) => void): void {
       if (a.malicious.length > 0) console.log(`  OSV lists this package as malicious: ${a.malicious.join(', ')}`)
     }
     const withdrawn = (): void => {
-      if (a.removedVulnerable.length === 0) return
-      const n = a.removedVulnerable.length
-      if (a.removedExcluded) {
+      if (a.withdrawnVulnerable.length === 0) return
+      const n = a.withdrawnVulnerable.length
+      const plural = (k: number): string => (k === 1 ? 'version' : 'versions')
+      // "removed 3.3.6; yanked 1.0.0, 1.6.0": removed ones cannot be downloaded again, yanked ones still can.
+      const kinds = (versions: string[]): string => (['removed', 'yanked'] as const)
+        .map((kind) => [kind, versions.filter((v) => a.withdrawnVulnerable.some((w) => w.version === v && w.withdrawn === kind))] as const)
+        .filter(([, list]) => list.length > 0)
+        .map(([kind, list]) => `${kind} ${summarize(list)}`)
+        .join('; ')
+      const versions = a.withdrawnVulnerable.map((v) => v.version)
+      const all = [...new Set(a.withdrawnVulnerable.flatMap((v) => v.advisories))].sort()
+      if (a.withdrawnExcluded) {
         // Malicious-release ids stay visible; the others are in --json.
-        const mal = [...new Set(a.removedVulnerable.flatMap((v) => v.advisories))].filter((id) => /^MAL-/.test(id)).sort()
-        console.log(`  the suggested range also excludes ${n} known-vulnerable ${n === 1 ? 'version' : 'versions'} the registry has since removed or yanked (${summarize(a.removedVulnerable.map((v) => v.version))}${mal.length > 0 ? `; ${mal.join(', ')}` : ''}), which a lockfile from that time may hold`)
+        const mal = all.filter((id) => /^MAL-/.test(id))
+        console.log(`  the suggested range also excludes ${n} known-vulnerable ${plural(n)} the registry has since withdrawn (${kinds(versions)}${mal.length > 0 ? `; ${mal.join(', ')}` : ''}), which a lockfile from that time may hold`)
         return
       }
-      const all = [...new Set(a.removedVulnerable.flatMap((v) => v.advisories))].sort()
       const ids = all.length > 8 ? [...all.slice(0, 8), '... (--json lists all)'] : all
-      console.log(`  ${a.status === 'ok' || a.status === 'no-versions' ? 'it' : 'it also'} admitted ${a.removedVulnerable.length} known-vulnerable ${a.removedVulnerable.length === 1 ? 'version' : 'versions'} the registry has since removed or yanked (${summarize(a.removedVulnerable.map((v) => v.version))}; ${ids.join(', ')}): a lockfile from that time may hold one`)
+      console.log(`  ${a.status === 'ok' || a.status === 'no-versions' ? 'it' : 'it also'} admitted ${n} known-vulnerable ${plural(n)} the registry has since withdrawn (${kinds(versions)}; ${ids.join(', ')}): a lockfile from that time may hold one`)
+      if (a.status === 'raise-floor' && a.rewritten !== null && a.stillWithdrawn.length > 0) {
+        console.log(`  the suggested range still admits ${a.stillWithdrawn.length === n ? (n === 1 ? 'it' : 'all of them') : `${a.stillWithdrawn.length} of them`}: ${kinds(a.stillWithdrawn)}`)
+      }
     }
     if (a.status === 'ok') {
-      if (a.malicious.length > 0 || a.removedVulnerable.length > 0) {
+      if (a.malicious.length > 0 || a.withdrawnVulnerable.length > 0) {
         console.log(`${d.file}${d.line > 0 ? `:${d.line}` : ''} [${d.section}] ${d.text}`)
         if (d.note !== undefined) console.log(`  note: ${d.note}`)
         malicious()
@@ -87,7 +126,7 @@ function printText (report: Report, out: (line: string) => void): void {
     if (a.status === 'no-versions') {
       console.log(a.published === 0
         ? '  the registry has no versions of this package (a virtual, private or removed package?)'
-        : '  admits no published version')
+        : a.withdrawnVulnerable.length > 0 ? '  admits only versions the registry has withdrawn' : '  admits no published version')
       withdrawn()
       continue
     }
@@ -105,7 +144,7 @@ function printText (report: Report, out: (line: string) => void): void {
       a.seriesFloors.forEach((sf, i) => {
         const rest = sf.stillVulnerable
         const platform = ecosystems[d.ecosystem].platform
-        const py = sf.platformRequirement !== null && platform !== undefined ? `, ${platform.label} ${sf.platformRequirement}${sf.platformsDropped.length > 0 ? `, which drops ${platform.name} ${sf.platformsDropped.join(', ')}` : ''}` : ''
+        const py = sf.platformRequirement !== null && platform !== undefined ? `, ${platform.label} ${sf.platformRequirement}${sf.platformsDropped.length > 0 ? `, which drops ${platform.name} ${platformList(sf.platformsDropped)}` : ''}` : ''
         console.log(`  or, for the ${sf.series} series: ${f.seriesSuggestions[i] ?? `lower bound ${sf.floor} (no rewrite verified)`} (${py.slice(2)}${py === '' ? '' : '; '}still admits ${rest.length} known-vulnerable newer ${rest.length === 1 ? 'version' : 'versions'}: ${summarize(rest)}${sf.stillWithdrawn.length > 0 ? `, and ${sf.stillWithdrawn.length} since withdrawn: ${summarize(sf.stillWithdrawn)}` : ''})`)
       })
       const platform = ecosystems[d.ecosystem].platform
@@ -124,8 +163,21 @@ function printText (report: Report, out: (line: string) => void): void {
   const unreadable = report.unreadable ?? []
   for (const u of unreadable) console.log(`${u.file}\n  error: ${u.error}`)
   const malicious = new Set(report.findings.filter((f) => f.audit.malicious.length > 0).map((f) => `${f.declared.ecosystem}/${f.declared.name}`)).size
-  const withdrawnCount = report.findings.filter((f) => f.audit.removedVulnerable.length > 0 && !f.audit.removedExcluded).length
-  console.log(`\n${report.findings.length} ranges audited, ${bad} admit known-vulnerable versions,${malicious > 0 ? ` ${malicious} known-malicious ${malicious === 1 ? 'package' : 'packages'},` : ''}${withdrawnCount > 0 ? ` ${withdrawnCount} admitted since-withdrawn vulnerable versions,` : ''} ${report.skipped.length} declarations skipped, ${report.errors.length + unreadable.length} errors.`)
+  const withdrawnOnly = report.findings.filter((f) => f.audit.withdrawnVulnerable.length > 0 && f.audit.admitted.length === 0).length
+  const withdrawnAlso = report.findings.filter((f) => f.audit.withdrawnVulnerable.length > 0 && f.audit.admitted.length > 0 && !f.audit.withdrawnExcluded).length
+  const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+  const parts = [
+    `${count(report.findings.length, 'range', 'ranges')} audited`,
+    `${bad} ${bad === 1 ? 'admits' : 'admit'} known-vulnerable versions`,
+    ...(malicious > 0 ? [count(malicious, 'known-malicious package', 'known-malicious packages')] : []),
+    // These set exit status 1 although no published version they admit is vulnerable.
+    ...(withdrawnOnly > 0 ? [`${count(withdrawnOnly, 'declaration admits', 'declarations admit')} only withdrawn vulnerable versions`] : []),
+    ...(withdrawnAlso > 0 ? [`${count(withdrawnAlso, 'declaration', 'declarations')} also admitted since-withdrawn vulnerable versions`] : []),
+    `${count(report.skipped.length, 'declaration', 'declarations')} skipped`,
+    ...(leftOut > 0 ? [`${count(leftOut, 'development declaration', 'development declarations')} left out (--skip-dev)`] : []),
+    count(report.errors.length + unreadable.length, 'error', 'errors')
+  ]
+  console.log(`\n${parts.join(', ')}.`)
 }
 
 const MANIFEST = /^(package\.json|pyproject\.toml|go\.mod|mix\.exs|Cargo\.toml|composer\.json|Gemfile|gems\.rb|Directory\.Packages\.props|Pipfile|requirements[\w.-]*\.(txt|in)|.+\.(csproj|fsproj|vbproj|gemspec))$/i
@@ -190,7 +242,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
     else if (arg === '--json') json = true
     else if (arg === '--sarif') sarif = true
     else if (arg === '--skip-dev') skipDev = true
-    else if (arg === '--cache' || arg.startsWith('--cache=')) {
+    else if (arg === '--version') { console.log(VERSION); return 0 } else if (arg === '--cache' || arg.startsWith('--cache=')) {
       const value = arg === '--cache' ? argv[++i] : arg.slice('--cache='.length)
       if (value === undefined || value === '' || value.startsWith('-')) { console.error(`--cache needs a directory\n${USAGE}`); return 2 }
       cacheDir = value
@@ -213,6 +265,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
     else if (arg === '--fix') fix = true
     else if (arg === '-h' || arg === '--help') { console.log(USAGE); return 0 } else if (arg.startsWith('-')) { console.error(`unknown option ${arg}\n${USAGE}`); return 2 } else files.push(arg)
   }
+  if (json && sarif) { console.error(`--json and --sarif cannot be combined\n${USAGE}`); return 2 }
   if (cacheTtlGiven && cacheDir === undefined) { console.error(`--cache-ttl needs --cache DIR\n${USAGE}`); return 2 }
   const named = files.length > 0
   // A directory argument stands for the manifests in its tree.
@@ -231,8 +284,11 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   }
   if (files.length === 0 && named) return 2
   if (files.length === 0) {
-    for (const f of ['package.json', 'pyproject.toml', 'requirements.txt', 'Pipfile', 'go.mod', 'mix.exs', 'Cargo.toml', 'composer.json', 'Gemfile', 'Directory.Packages.props']) if (existsSync(at(f))) files.push(f)
-    for (const f of readdirSync(cwd)) if (/\.(cs|fs|vb)proj$|\.gemspec$/i.test(f)) files.push(f)
+    // The manifests a directory argument would find, in this directory only (requirements-dev.txt, *.in, gems.rb too).
+    for (const f of readdirSync(cwd).sort()) {
+      if (!MANIFEST.test(f)) continue
+      try { if (statSync(at(f)).isFile()) files.push(f) } catch {}
+    }
     if (files.length === 0) { console.error(`no manifest found in the current directory\n${USAGE}`); return 2 }
   }
   const declared: Declared[] = []
@@ -276,9 +332,13 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
       skipped.push(...entries.skipped)
     } catch (error) {
       // An unreadable manifest is reported, and the others are still audited (exit status 2).
-      console.error(`${file}: ${(error as Error).message}`)
+      // Messages that start with the file name do not repeat it.
+      let message = (error as Error).message
+      for (const prefix of [`${file}: `, `${file.replace(/^.*[\\/]/, '')}: `]) if (message.startsWith(prefix)) message = message.slice(prefix.length)
+      // On stderr only when stdout carries JSON or SARIF; the text report lists it.
+      if (json || sarif) console.error(`${file}: ${message}`)
       unreadable++
-      unreadableFiles.push({ file, error: (error as Error).message.split('\n')[0] as string })
+      unreadableFiles.push({ file, error: message.split('\n')[0] as string })
     }
   }
   // Go: private modules (GONOPROXY, or GOPRIVATE) are neither looked up on the public proxy nor sent to OSV.
@@ -316,7 +376,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   report.unreadable = unreadableFiles
   if (sarif) console.log(JSON.stringify(toSarif(report), null, 2))
   else if (json) console.log(JSON.stringify(report, null, 2))
-  else printText(report, console.log)
+  else printText(report, console.log, skipDev ? declared.length - audited.length + skipped.filter((d) => isDev(d.section)).length : 0)
   if (fix) {
     for (const [file, content] of contents) {
       const result = applyFixes(content, file, report.findings)
@@ -331,6 +391,6 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   // Exit 1 also for a known-malicious package and for a declaration that admits nothing but withdrawn vulnerable
   // versions (a pin on one).
   return report.findings.some((f) => f.audit.vulnerable.length > 0 || f.audit.malicious.length > 0 ||
-    (f.audit.admitted.length === 0 && f.audit.removedVulnerable.length > 0)) ? 1 : 0
+    (f.audit.admitted.length === 0 && f.audit.withdrawnVulnerable.length > 0)) ? 1 : 0
 }
 

@@ -34,9 +34,9 @@ and `Skipped` (exported by the package) are the precise definition.
     "stillVulnerable", "stillWithdrawn" }]`, lower bounds that make an older release series safe.
   - `perAlternative`: for ranges with alternatives, each alternative raised to its own safe lower bound.
   - `unevaluated`: advisories whose ranges could not be evaluated.
-  - `removedVulnerable`: `[{ "version", "advisories" }]`, known-vulnerable versions the range admits that the registry
+  - `withdrawnVulnerable`: `[{ "version", "advisories" }]`, known-vulnerable versions the range admits that the registry
     has removed or yanked (admitted while they were available).
-  - `removedExcluded`: true when `rewritten` admits none of the `removedVulnerable` versions (checked as if they
+  - `withdrawnExcluded`: true when `rewritten` admits none of the `withdrawnVulnerable` versions (checked as if they
     were published). Each of `seriesFloors` has `stillWithdrawn`, the ones its `rewritten` still admits;
     `perAlternative` is never one that admits them.
   - `malicious`: malicious-package advisories (OSV `MAL-` ids) for the package itself.

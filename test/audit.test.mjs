@@ -335,7 +335,7 @@ test('platforms: Node.js, Rust and PHP versions a raised lower bound would drop'
   assert.deepEqual(node.dropped('>=18', ['>=20']), ['18'])
   assert.deepEqual(node.dropped('^18 || ^20', ['^18.17.0 || >=20']), [])
   assert.deepEqual(node.dropped('>=18', ['>=20.0.0-rc.1']), ['18'])
-  assert.deepEqual(rust.dropped('1.65', ['1.71']), ['1.65 to 1.70'])
+  assert.deepEqual(rust.dropped('1.65', ['1.71']), ['1.65', '1.66', '1.67', '1.68', '1.69', '1.70'])
   assert.deepEqual(rust.dropped('1.70', ['1.71', '1.75']), ['1.70'])
   assert.deepEqual(rust.dropped('1.75', ['1.71']), [])
   assert.deepEqual(php.dropped('>=7.4', ['>=8.1.0']), ['7.4', '8.0'])
@@ -411,8 +411,8 @@ test('removed known-vulnerable versions and malicious packages', () => {
   const rec = { id: 'GHSA-mh6f-8j2x-4483', affected: [{ package: { ecosystem: 'npm', name: 'event-stream' }, versions: ['3.3.6'], ranges: [{ type: 'SEMVER', events: [{ introduced: '3.3.6' }, { fixed: '4.0.0' }] }] }] }
   const a = auditRange(npm, 'event-stream', '^3.3.4', pub('3.3.4', '3.3.5', '4.0.0'), [rec])
   assert.equal(a.status, 'ok')
-  assert.deepEqual(a.removedVulnerable, [{ version: '3.3.6', advisories: ['GHSA-mh6f-8j2x-4483'] }])
-  assert.deepEqual(auditRange(npm, 'event-stream', '^4.0.0', pub('3.3.4', '4.0.0'), [rec]).removedVulnerable, [])
+  assert.deepEqual(a.withdrawnVulnerable, [{ version: '3.3.6', advisories: ['GHSA-mh6f-8j2x-4483'], withdrawn: 'removed' }])
+  assert.deepEqual(auditRange(npm, 'event-stream', '^4.0.0', pub('3.3.4', '4.0.0'), [rec]).withdrawnVulnerable, [])
   const mal = auditRange(npm, 'bad-pkg', '^1.0.0', [], [{ id: 'MAL-2025-1', affected: [{ package: { ecosystem: 'npm', name: 'bad-pkg' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }] }] }] }])
   assert.deepEqual(mal.malicious, ['MAL-2025-1'])
   assert.equal(mal.status, 'no-versions')
@@ -421,9 +421,9 @@ test('removed known-vulnerable versions and malicious packages', () => {
 test('malicious: only MAL- records for every version; removed versions outside npm only from MAL- records', () => {
   const someVersions = [{ id: 'MAL-2025-46974', affected: [{ package: { ecosystem: 'npm', name: 'debug' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '4.4.2' }, { fixed: '4.4.3' }] }], versions: ['4.4.2'] }] }]
   assert.deepEqual(auditRange(npm, 'debug', '^4.3.2', pub('4.3.2', '4.4.1', '4.4.3'), someVersions).malicious, [])
-  assert.deepEqual(auditRange(npm, 'debug', '^4.3.2', pub('4.3.2', '4.4.1', '4.4.3'), someVersions).removedVulnerable.map((v) => v.version), ['4.4.2'])
+  assert.deepEqual(auditRange(npm, 'debug', '^4.3.2', pub('4.3.2', '4.4.1', '4.4.3'), someVersions).withdrawnVulnerable.map((v) => v.version), ['4.4.2'])
   const tags = [{ id: 'PYSEC-1', affected: [{ package: { ecosystem: 'PyPI', name: 'requests' }, versions: ['0.0.1', 'v0.10.5'], ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '2.0' }] }] }] }]
-  assert.deepEqual(auditRange(pypi, 'requests', '', pub('1.0', '2.0'), tags).removedVulnerable, [])
+  assert.deepEqual(auditRange(pypi, 'requests', '', pub('1.0', '2.0'), tags).withdrawnVulnerable, [])
 })
 
 test('review 13: malicious records with version lists, GIT and 0.0.0 ranges; yanked and Go withdrawn versions', async () => {
@@ -435,9 +435,9 @@ test('review 13: malicious records with version lists, GIT and 0.0.0 ranges; yan
   assert.deepEqual(auditRange(npm, 'p', '^1.0.0', pub('1.0.0'), mal({ ranges: [{ type: 'SEMVER', events: [{ introduced: '0.0.0-0' }] }] })).malicious, ['MAL-1'])
   assert.deepEqual(auditRange(npm, 'p', '^1.0.0', pub('1.0.0'), mal({ ranges: [{ type: 'GIT', repo: 'x', events: [{ introduced: '0' }] }] })).malicious, [])
   const yanked = auditRange(pypi, 'p', '>=1.0', pub('1.0', { version: '1.1', yanked: true }, '1.2'), [record('A', 'PyPI', 'p', [{ introduced: '1.1' }, { fixed: '1.2' }])])
-  assert.deepEqual(yanked.removedVulnerable.map((v) => v.version), ['1.1'])
+  assert.deepEqual(yanked.withdrawnVulnerable.map((v) => [v.version, v.withdrawn]), [['1.1', 'yanked']])
   const goRec = [{ id: 'MAL-2', affected: [{ package: { ecosystem: 'Go', name: 'm' }, versions: ['1.0.1'], ranges: [{ type: 'SEMVER', events: [{ introduced: '1.0.1' }, { fixed: '1.0.2' }] }] }] }]
-  assert.deepEqual(auditRange(golang, 'm', 'v1.0.0', pub('v1.0.0', 'v1.0.2'), goRec).removedVulnerable.map((v) => v.version), ['v1.0.1'])
+  assert.deepEqual(auditRange(golang, 'm', 'v1.0.0', pub('v1.0.0', 'v1.0.2'), goRec).withdrawnVulnerable.map((v) => v.version), ['v1.0.1'])
 })
 
 test('review 14: Packagist spellings of one release are the same version', () => {
@@ -451,5 +451,5 @@ test('review 14: Packagist spellings of one release are the same version', () =>
     { id: 'MAL-2026-2', affected: [{ package: { ecosystem: 'Packagist', name: 'v/p' }, versions: ['1.0'] }] }
   ]
   const a = auditRange(packagist, 'v/p', '>=0.9', live, records)
-  assert.deepEqual(a.removedVulnerable, [])
+  assert.deepEqual(a.withdrawnVulnerable, [])
 })

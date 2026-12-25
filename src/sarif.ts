@@ -21,8 +21,8 @@ export function toSarif (report: Report): object {
     if (a.malicious.length > 0) {
       out.push({ ruleId: 'malicious-package', level: 'error', message: { text: `${d.name} is listed in OSV as a malicious package (${a.malicious.join(', ')}).` }, locations: location(d), partialFingerprints: { declaration: `${d.ecosystem}/${d.name}/${d.section}/malicious` } })
     }
-    if (a.removedVulnerable.length > 0) {
-      out.push({ ruleId: 'admitted-removed-versions', level: a.admitted.length === 0 ? 'warning' : 'note', message: { text: `${d.text} admitted ${a.removedVulnerable.map((v) => v.version).join(', ')} of ${d.name} while available; the registry has since removed or yanked ${a.removedVulnerable.length === 1 ? 'it' : 'them'} (${[...new Set(a.removedVulnerable.flatMap((v) => v.advisories))].join(', ')}). A lockfile from that time may hold one.${a.removedExcluded ? ' The suggested range excludes them too.' : ''}` }, locations: location(d), partialFingerprints: { declaration: `${d.ecosystem}/${d.name}/${d.section}/removed` } })
+    if (a.withdrawnVulnerable.length > 0) {
+      out.push({ ruleId: 'admitted-withdrawn-versions', level: a.admitted.length === 0 ? 'warning' : 'note', message: { text: `${d.text} admitted ${a.withdrawnVulnerable.map((v) => v.version).join(', ')} of ${d.name} while available; the registry has since removed or yanked ${a.withdrawnVulnerable.length === 1 ? 'it' : 'them'} (${[...new Set(a.withdrawnVulnerable.flatMap((v) => v.advisories))].join(', ')}). A lockfile from that time may hold one.${a.withdrawnExcluded ? ' The suggested range excludes them too.' : ''}` }, locations: location(d), partialFingerprints: { declaration: `${d.ecosystem}/${d.name}/${d.section}/withdrawn` } })
     }
     return out
   })
@@ -63,7 +63,7 @@ export function toSarif (report: Report): object {
             { id: 'admits-vulnerable-versions', shortDescription: { text: 'A declared dependency range admits known-vulnerable versions; a higher lower bound excludes them.' } },
             { id: 'no-safe-version-in-range', shortDescription: { text: 'A declared dependency range admits known-vulnerable versions and no safe version.' } },
             { id: 'malicious-package', shortDescription: { text: 'A declared dependency is listed in OSV as a malicious package.' } },
-            { id: 'admitted-removed-versions', shortDescription: { text: 'A declared range admitted known-vulnerable versions that the registry has since removed.' } }
+            { id: 'admitted-withdrawn-versions', shortDescription: { text: 'A declared range admitted known-vulnerable versions that the registry has since removed.' } }
           ]
         }
       },

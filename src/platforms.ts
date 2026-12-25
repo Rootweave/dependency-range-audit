@@ -70,7 +70,7 @@ export const rust: Platform = {
       lowest = Math.min(lowest, v[1])
     }
     if (lowest <= p[1]) return []
-    return lowest - 1 === p[1] ? [`1.${p[1]}`] : [`1.${p[1]} to 1.${lowest - 1}`]
+    return Array.from({ length: lowest - p[1] }, (_, i) => `1.${p[1] + i}`)
   }
 }
 
