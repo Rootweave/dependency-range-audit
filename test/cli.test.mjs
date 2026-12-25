@@ -215,3 +215,29 @@ test('review 13: a pin on a removed vulnerable version sets exit status 1', asyn
   assert.equal(await runCli(['package.json'], { sources: src, cwd, out: (l) => out.push(l), err: () => {} }), 1)
   assert.match(out.join('\n'), /it admitted 1 known-vulnerable version the registry has since removed or yanked \(3\.3\.6; GHSA-x\)/)
 })
+
+test('withdrawn versions below the suggested floor get a short note; long advisory lists are cut', async () => {
+  // PyPI: 1.0 vulnerable and published, 1.1 yanked and vulnerable, 2.0 safe; 2.1 yanked and vulnerable (above 2.0).
+  const ids = Array.from({ length: 12 }, (_, i) => `PYSEC-${i}`)
+  const mk = (yankedAbove) => ({
+    versions: async () => [{ version: '1.0' }, { version: '1.1', yanked: true }, { version: '2.0' }, ...(yankedAbove ? [{ version: '2.1', yanked: true }] : [])],
+    advisories: async (e, n) => ids.map((id) => ({ id, affected: [{ package: { ecosystem: e, name: n }, versions: ['1.0', '1.1', '2.1'] }] }))
+  })
+  const run = async (src, argv) => {
+    const cwd = mkdtempSync(join(tmpdir(), 'dra-wd-'))
+    writeFileSync(join(cwd, 'requirements.txt'), 'pkg>=1.0\n')
+    const out = []
+    const code = await runCli(argv, { sources: src, cwd, out: (l) => out.push(l), err: () => {} })
+    return { code, out: out.join('\n') }
+  }
+  const below = await run(mk(false), ['requirements.txt'])
+  assert.equal(below.code, 1)
+  assert.match(below.out, /suggested: pkg>=2\.0/)
+  assert.match(below.out, /the suggested range also excludes 1 known-vulnerable version the registry has since removed or yanked \(1\.1\)\n/)
+  assert.doesNotMatch(below.out, /since-withdrawn/)
+  assert.equal(JSON.parse((await run(mk(false), ['--json', 'requirements.txt'])).out).findings[0].audit.removedExcluded, true)
+  assert.equal(JSON.parse((await run(mk(false), ['--sarif', 'requirements.txt'])).out).runs[0].results.filter((r) => r.ruleId === 'admitted-removed-versions').length, 0)
+  const above = await run(mk(true), ['requirements.txt'])
+  assert.match(above.out, /it also admitted 2 known-vulnerable versions the registry has since removed or yanked \(1\.1, 2\.1; PYSEC-0, PYSEC-1, PYSEC-10, PYSEC-11, PYSEC-2, PYSEC-3, PYSEC-4, PYSEC-5, \.\.\. \(--json lists all\)\)/)
+  assert.match(above.out, /1 admitted since-withdrawn vulnerable versions,/)
+})

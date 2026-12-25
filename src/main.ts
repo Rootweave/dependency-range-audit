@@ -2,6 +2,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { applyFixes } from './fix.js'
+import { cachedSources } from './cache.js'
 import { toSarif } from './sarif.js'
 import { ecosystems } from './ecosystems.js'
 import { parsePackageUrl, readPublished, type PackageRef } from './published.js'
@@ -9,7 +10,8 @@ import { readManifest, type ManifestEntries, type Declared, type Skipped } from 
 import { auditDeclared, type Report } from './run.js'
 import { onlineSources, type Sources } from './sources.js'
 
-const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [--skip-dev] [--ignore ID] [--python SPEC] [MANIFEST | DIRECTORY | PACKAGE-URL ...]
+const USAGE = `usage: dependency-range-audit [--json | --sarif] [--fix] [--skip-dev] [--ignore ID] [--python SPEC]
+       [--cache DIR [--cache-ttl MINUTES]] [MANIFEST | DIRECTORY | PACKAGE-URL ...]
 
 Audits the version ranges declared in package.json, pyproject.toml, pip
 requirements files, Pipfile, go.mod, mix.exs, Cargo.toml, composer.json, Gemfile, *.gemspec and MSBuild
@@ -33,7 +35,9 @@ scanning) instead of the report. --skip-dev leaves out development sections
 (repeatable, or comma-separated) leaves out an advisory, given by its id or
 an alias such as its CVE id. --python SPEC (such as ">=3.9") gives the
 Python versions a project supports where its manifest does not say
-(requirements files, Pipfile); pyproject.toml's requires-python is read.`
+(requirements files, Pipfile); pyproject.toml's requires-python is read.
+--cache DIR keeps registry and OSV answers in DIR for --cache-ttl minutes
+(default 60).`
 
 function summarize (versions: string[]): string {
   if (versions.length <= 6) return versions.join(', ')
@@ -56,7 +60,13 @@ function printText (report: Report, out: (line: string) => void): void {
     }
     const withdrawn = (): void => {
       if (a.removedVulnerable.length === 0) return
-      const ids = [...new Set(a.removedVulnerable.flatMap((v) => v.advisories))].sort()
+      const n = a.removedVulnerable.length
+      if (a.removedExcluded) {
+        console.log(`  the suggested range also excludes ${n} known-vulnerable ${n === 1 ? 'version' : 'versions'} the registry has since removed or yanked (${summarize(a.removedVulnerable.map((v) => v.version))})`)
+        return
+      }
+      const all = [...new Set(a.removedVulnerable.flatMap((v) => v.advisories))].sort()
+      const ids = all.length > 8 ? [...all.slice(0, 8), '... (--json lists all)'] : all
       console.log(`  ${a.status === 'ok' || a.status === 'no-versions' ? 'it' : 'it also'} admitted ${a.removedVulnerable.length} known-vulnerable ${a.removedVulnerable.length === 1 ? 'version' : 'versions'} the registry has since removed or yanked (${summarize(a.removedVulnerable.map((v) => v.version))}; ${ids.join(', ')}): a lockfile from that time may hold one`)
     }
     if (a.status === 'ok') {
@@ -112,7 +122,7 @@ function printText (report: Report, out: (line: string) => void): void {
   const unreadable = report.unreadable ?? []
   for (const u of unreadable) console.log(`${u.file}\n  error: ${u.error}`)
   const malicious = new Set(report.findings.filter((f) => f.audit.malicious.length > 0).map((f) => `${f.declared.ecosystem}/${f.declared.name}`)).size
-  const withdrawnCount = report.findings.filter((f) => f.audit.removedVulnerable.length > 0).length
+  const withdrawnCount = report.findings.filter((f) => f.audit.removedVulnerable.length > 0 && !f.audit.removedExcluded).length
   console.log(`\n${report.findings.length} ranges audited, ${bad} admit known-vulnerable versions,${malicious > 0 ? ` ${malicious} known-malicious ${malicious === 1 ? 'package' : 'packages'},` : ''}${withdrawnCount > 0 ? ` ${withdrawnCount} admitted since-withdrawn vulnerable versions,` : ''} ${report.skipped.length} declarations skipped, ${report.errors.length + unreadable.length} errors.`)
 }
 
@@ -162,6 +172,8 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   const at = (file: string): string => resolve(cwd, file)
   let json = false
   let skipDev = false
+  let cacheDir: string | undefined
+  let cacheTtl = 60
   let python: string | undefined
   const ignore: string[] = []
   let sarif = false
@@ -175,6 +187,15 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
     else if (arg === '--json') json = true
     else if (arg === '--sarif') sarif = true
     else if (arg === '--skip-dev') skipDev = true
+    else if (arg === '--cache' || arg.startsWith('--cache=')) {
+      const value = arg === '--cache' ? argv[++i] : arg.slice('--cache='.length)
+      if (value === undefined || value === '' || value.startsWith('-')) { console.error(`--cache needs a directory\n${USAGE}`); return 2 }
+      cacheDir = value
+    } else if (arg === '--cache-ttl' || arg.startsWith('--cache-ttl=')) {
+      const value = Number(arg === '--cache-ttl' ? argv[++i] : arg.slice('--cache-ttl='.length))
+      if (!Number.isFinite(value) || value < 0) { console.error(`--cache-ttl needs a number of minutes\n${USAGE}`); return 2 }
+      cacheTtl = value
+    }
     else if (arg === '--python' || arg.startsWith('--python=')) {
       const value = arg === '--python' ? argv[++i] : arg.slice('--python='.length)
       if (value === undefined || value.trim() === '' || !ecosystems.PyPI.isValidRange(value)) { console.error(`--python needs a version specifier such as ">=3.9"\n${USAGE}`); return 2 }
@@ -272,6 +293,8 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
       }
     }
   }
+  let sources = options.sources ?? onlineSources()
+  if (cacheDir !== undefined) sources = cachedSources(sources, resolve(cwd, cacheDir), cacheTtl * 60_000)
   // Development sections: what only the project's own developers install.
   const DEV_WORDS = 'dev|develop|development|devDependencies|require-dev|dev-packages|dev-dependencies|dev_dependencies|add_development_dependency|test|tests|testing|doc|docs|documentation|lint|linting|typing|types|style|check|ci'
   const isDev = (section: string): boolean => new RegExp(`(^|[.\\s_:,()-])(${DEV_WORDS})([.\\s_:,()-]|$)`, 'i').test(section)
@@ -280,7 +303,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
     for (const d of declared) if (d.ecosystem === 'PyPI' && d.context?.projectPlatform === undefined && !(d.marker != null && /python_(full_)?version/.test(d.marker))) d.context = { ...(d.context ?? {}), projectPlatform: python }
   }
   const audited = skipDev ? declared.filter((d) => !isDev(d.section)) : declared
-  const report = await auditDeclared(audited, skipDev ? skipped.filter((d) => !isDev(d.section)) : skipped, options.sources ?? onlineSources(), { ignore })
+  const report = await auditDeclared(audited, skipDev ? skipped.filter((d) => !isDev(d.section)) : skipped, sources, { ignore })
   report.unreadable = unreadableFiles
   if (sarif) console.log(JSON.stringify(toSarif(report), null, 2))
   else if (json) console.log(JSON.stringify(report, null, 2))

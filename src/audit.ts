@@ -86,6 +86,11 @@ export interface RangeAudit {
    * event-stream 3.3.6) or yanked. Admitted while they were available, so a lockfile from that time may hold one.
    */
   removedVulnerable: VulnerableVersion[]
+  /**
+   * For 'raise-floor' with a rewrite: every removedVulnerable version lies below safeFloor, so the rewritten range
+   * excludes them too.
+   */
+  removedExcluded: boolean
   /** Malicious-package advisories (OSV MAL- records) that cover every version of the package. */
   malicious: string[]
   /**
@@ -189,6 +194,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
   const result: RangeAudit = {
     status: 'ok',
     removedVulnerable,
+    removedExcluded: false,
     malicious,
     admitted,
     published: published.length,
@@ -284,6 +290,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     status: 'raise-floor',
     safeFloor: floor,
     rewritten,
+    removedExcluded: rewritten !== null && removedVulnerable.length > 0 && removedVulnerable.every((v) => eco.compare(v.version, floor) < 0),
     platformRequirement: platformOf(floor),
     platformsDropped: droppedBy(admittedFrom(floor)),
     unevaluated: [...unevaluated].sort()

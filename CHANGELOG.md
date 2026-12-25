@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+- `--cache DIR` and `--cache-ttl MINUTES`: registry and OSV answers kept on
+  disk between runs (also `cachedSources` in the API).
 - Removed versions: known-vulnerable versions a range admitted while they
   were published (event-stream 3.3.6) are reported; known-malicious packages
-  (OSV `MAL-` records) are reported and set exit status 1.
+  (OSV `MAL-` records) are reported and set exit status 1. Withdrawn versions
+  the suggested range excludes anyway get a one-line note (`removedExcluded`).
 - Package URLs for NuGet, Go modules and Hex (`pkg:nuget/...`,
   `pkg:golang/...` with a version, a version without "v" or a commit,
   `pkg:hex/...`); NuGet SemVer 2.0.0 releases; retries for registry reads.

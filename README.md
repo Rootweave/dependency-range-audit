@@ -207,6 +207,12 @@ typing and the like, Gemfile groups included), which the users of a library
 do not install. A section is recognized by its name only.
 `--ignore` leaves out an advisory you have assessed, by its id or any of its
 aliases (repeatable, or comma-separated).
+`--cache DIR` keeps the registry version lists and OSV advisories it fetched
+in DIR, one file per package, and uses them for `--cache-ttl` minutes
+(default 60), so that repeated runs (CI jobs of a monorepo, a pre-commit
+hook) ask the registries again only for what is older. Package URL lookups
+of a release's metadata are not cached. A cached answer can miss an
+advisory published since it was fetched; a short time to live limits that.
 
 A raised lower bound can require a newer platform than the project
 supports. The report gives each suggested release's requirement and the
@@ -295,7 +301,8 @@ console.log(audit.status, audit.safeFloor, audit.rewritten) // raise-floor 1.2 >
 The ecosystems are `pypi`, `poetry`, `npm`, `cargo`, `packagist`, `rubygems`,
 `nuget`, `golang` and `hex` (each with `admitted`, `raiseFloor`, `compare`, ...); readers for
 each manifest type (`readPyproject`, `readPackageJson`, ...), `applyFixes`,
-`toSarif` and `runCli` are exported too. Types are included.
+`toSarif`, `runCli` and `cachedSources(sources, dir, ttlMs)` (an on-disk cache
+around any sources) are exported too. Types are included.
 
 ## Behaviour
 
@@ -362,7 +369,8 @@ requirements.txt:3 [requirements] requests>=2.20
   event-stream 3.3.6; for npm from any advisory, elsewhere from malicious-
   package records only, as other version lists hold git tags) and yanked
   releases. The report says when a range admitted one while it was
-  available, since a lockfile from that time may hold it; a declaration that
+  available, since a lockfile from that time may hold it (in one line when
+  the suggested lower bound excludes it anyway); a declaration that
   admits nothing else (a pin on one) sets exit status 1. A dependency that
   OSV lists as a malicious package (a `MAL-` record covering every version)
   is reported and sets exit status 1, even when the registry has removed it.
