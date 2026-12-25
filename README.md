@@ -152,7 +152,7 @@ and, after 0.5.0, Hex (`mix.exs`).
   per project and scanned with OSV-Scanner 2.8.1
   (`scripts/compare-osv-scanner`): OSV-Scanner flags 133 (project,
   dependency) pairs, this tool 466 (in 666 declarations), including all 133.
-  The declarations of the other 333 pairs: 270 without a specifier, 122 with
+  The 459 declarations of the other 333 pairs: 270 without a specifier, 122 with
   `<`, `,`, `!=` or `*`, and 67 with only `>=` or `~=` whose lower bound is
   not vulnerable but later admitted versions are.
 
