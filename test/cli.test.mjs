@@ -233,11 +233,31 @@ test('withdrawn versions below the suggested floor get a short note; long adviso
   const below = await run(mk(false), ['requirements.txt'])
   assert.equal(below.code, 1)
   assert.match(below.out, /suggested: pkg>=2\.0/)
-  assert.match(below.out, /the suggested range also excludes 1 known-vulnerable version the registry has since removed or yanked \(1\.1\)\n/)
+  assert.match(below.out, /the suggested range also excludes 1 known-vulnerable version the registry has since removed or yanked \(1\.1\), which a lockfile from that time may hold\n/)
   assert.doesNotMatch(below.out, /since-withdrawn/)
   assert.equal(JSON.parse((await run(mk(false), ['--json', 'requirements.txt'])).out).findings[0].audit.removedExcluded, true)
-  assert.equal(JSON.parse((await run(mk(false), ['--sarif', 'requirements.txt'])).out).runs[0].results.filter((r) => r.ruleId === 'admitted-removed-versions').length, 0)
+  assert.equal(JSON.parse((await run(mk(false), ['--sarif', 'requirements.txt'])).out).runs[0].results.filter((r) => r.ruleId === 'admitted-removed-versions' && /excludes them too/.test(r.message.text)).length, 1)
   const above = await run(mk(true), ['requirements.txt'])
   assert.match(above.out, /it also admitted 2 known-vulnerable versions the registry has since removed or yanked \(1\.1, 2\.1; PYSEC-0, PYSEC-1, PYSEC-10, PYSEC-11, PYSEC-2, PYSEC-3, PYSEC-4, PYSEC-5, \.\.\. \(--json lists all\)\)/)
   assert.match(above.out, /1 admitted since-withdrawn vulnerable versions,/)
+})
+
+test('review 14: series and per-alternative suggestions are checked against withdrawn versions', async () => {
+  const live = ['1.0.0', '1.1.0', '1.3.0', '2.0.0', '2.1.0', '2.5.0'].map((version) => ({ version }))
+  const records = [
+    { id: 'GHSA-old1', affected: [{ package: { ecosystem: 'npm', name: 'p' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.1.0' }] }] }] },
+    { id: 'GHSA-two', affected: [{ package: { ecosystem: 'npm', name: 'p' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '2.0.0' }, { fixed: '2.5.0' }] }] }] },
+    { id: 'MAL-2026-1', affected: [{ package: { ecosystem: 'npm', name: 'p' }, versions: ['1.9.0'] }] }
+  ]
+  const cwd = mkdtempSync(join(tmpdir(), 'dra-r14-'))
+  writeFileSync(join(cwd, 'package.json'), '{"dependencies": {"p": "^1.0.0 || ^2.0.0"}}')
+  const out = []
+  const code = await runCli(['--json', 'package.json'], { sources: { versions: async () => live, advisories: async () => records }, cwd, out: (l) => out.push(l), err: () => {} })
+  assert.equal(code, 1)
+  const a = JSON.parse(out.join('\n')).findings[0].audit
+  assert.equal(a.rewritten, '^2.5.0')
+  assert.equal(a.removedExcluded, true)
+  // "^1.1.0 || ^2.5.0" would admit the withdrawn 1.9.0: not offered.
+  assert.equal(a.perAlternative, null)
+  assert.deepEqual(a.seriesFloors.map((s) => [s.series, s.stillWithdrawn]), [['1.1', ['1.9.0']]])
 })

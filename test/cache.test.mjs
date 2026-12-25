@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cachedSources, runCli } from '../dist/index.js'
+import { incompleteAnswers } from '../dist/sources.js'
 
 function counting () {
   const calls = []
@@ -91,4 +92,53 @@ test('--cache and --cache-ttl on the command line', async () => {
   assert.equal((await run(['--cache-ttl=-1'])).code, 2)
   // The cache directory inside the project is not searched for manifests.
   assert.doesNotMatch((await run(['--cache', '.cache'])).out, /\.cache/)
+})
+
+test('review 14: spellings share an entry; incomplete answers are not cached; an unusable directory is reported once', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dra-cache-'))
+  const { calls, sources } = counting()
+  const cached = cachedSources(sources, dir)
+  await cached.versions('PyPI', 'Django_Rest')
+  await cached.versions('PyPI', 'django-rest')
+  await cached.versions('NuGet', 'Newtonsoft.Json')
+  await cached.versions('NuGet', 'newtonsoft.json')
+  await cached.versions('npm', 'React')
+  await cached.versions('npm', 'react') // npm names are case-sensitive
+  assert.equal(calls.length, 4)
+  const partial = []
+  incompleteAnswers.add(partial)
+  let n = 0
+  const flaky = cachedSources({ versions: async () => { n++; return partial }, advisories: async () => [] }, dir)
+  await flaky.versions('Go', 'example.com/m')
+  await flaky.versions('Go', 'example.com/m')
+  assert.equal(n, 2)
+  assert.equal(readdirSync(dir).filter((f) => f.endsWith('.tmp')).length, 0)
+  const file = join(dir, 'a-file')
+  writeFileSync(file, '')
+  const reported = []
+  const broken = cachedSources(sources, join(file, 'sub'), 60_000, Date.now, { onUnusable: (e) => reported.push(e) })
+  await broken.versions('npm', 'x')
+  await broken.versions('npm', 'y')
+  assert.equal(reported.length, 1)
+})
+
+test('review 14: --cache-ttl needs a plain number and --cache; an unusable cache directory gives a warning', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'dra-cli-'))
+  writeFileSync(join(cwd, 'requirements.txt'), 'pkg>=1.0\n')
+  writeFileSync(join(cwd, 'a-file'), '')
+  const { sources } = counting()
+  const run = async (argv) => {
+    const err = []
+    const code = await runCli(argv, { sources, cwd, out: () => {}, err: (l) => err.push(l) })
+    return { code, err: err.join('\n') }
+  }
+  for (const bad of [['--cache', 'c', '--cache-ttl='], ['--cache', 'c', '--cache-ttl', ' '], ['--cache', 'c', '--cache-ttl=0x10'], ['--cache', 'c', '--cache-ttl=1e3']]) {
+    assert.equal((await run([...bad, 'requirements.txt'])).code, 2, bad.join(' '))
+  }
+  assert.equal((await run(['--cache-ttl', '5', 'requirements.txt'])).code, 2)
+  assert.equal((await run(['--cache', 'c', '--cache-ttl', '2.5', 'requirements.txt'])).code, 0)
+  const warned = await run(['--cache', 'a-file/sub', 'requirements.txt'])
+  assert.equal(warned.code, 0)
+  assert.match(warned.err, /warning: the cache directory a-file\/sub cannot be used/)
+  assert.equal(warned.err.split('\n').filter((l) => /warning/.test(l)).length, 1)
 })

@@ -21,8 +21,8 @@ export function toSarif (report: Report): object {
     if (a.malicious.length > 0) {
       out.push({ ruleId: 'malicious-package', level: 'error', message: { text: `${d.name} is listed in OSV as a malicious package (${a.malicious.join(', ')}).` }, locations: location(d), partialFingerprints: { declaration: `${d.ecosystem}/${d.name}/${d.section}/malicious` } })
     }
-    if (a.removedVulnerable.length > 0 && !a.removedExcluded) {
-      out.push({ ruleId: 'admitted-removed-versions', level: a.admitted.length === 0 ? 'warning' : 'note', message: { text: `${d.text} admitted ${a.removedVulnerable.map((v) => v.version).join(', ')} of ${d.name} while published; the registry has since removed ${a.removedVulnerable.length === 1 ? 'it' : 'them'} (${[...new Set(a.removedVulnerable.flatMap((v) => v.advisories))].join(', ')}). A lockfile from that time may hold one.` }, locations: location(d), partialFingerprints: { declaration: `${d.ecosystem}/${d.name}/${d.section}/removed` } })
+    if (a.removedVulnerable.length > 0) {
+      out.push({ ruleId: 'admitted-removed-versions', level: a.admitted.length === 0 ? 'warning' : 'note', message: { text: `${d.text} admitted ${a.removedVulnerable.map((v) => v.version).join(', ')} of ${d.name} while available; the registry has since removed or yanked ${a.removedVulnerable.length === 1 ? 'it' : 'them'} (${[...new Set(a.removedVulnerable.flatMap((v) => v.advisories))].join(', ')}). A lockfile from that time may hold one.${a.removedExcluded ? ' The suggested range excludes them too.' : ''}` }, locations: location(d), partialFingerprints: { declaration: `${d.ecosystem}/${d.name}/${d.section}/removed` } })
     }
     return out
   })

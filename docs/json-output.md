@@ -36,8 +36,9 @@ and `Skipped` (exported by the package) are the precise definition.
   - `unevaluated`: advisories whose ranges could not be evaluated.
   - `removedVulnerable`: `[{ "version", "advisories" }]`, known-vulnerable versions the range admits that the registry
     has removed or yanked (admitted while they were available).
-  - `removedExcluded`: true when `rewritten` excludes every `removedVulnerable` version too (they lie below
-    `safeFloor`).
+  - `removedExcluded`: true when `rewritten` admits none of the `removedVulnerable` versions (checked as if they
+    were published). Each of `seriesFloors` has `stillWithdrawn`, the ones its `rewritten` still admits;
+    `perAlternative` is never one that admits them.
   - `malicious`: malicious-package advisories (OSV `MAL-` ids) for the package itself.
   - `published`: how many versions the registry lists (0: not published there).
 - `suggestion`, `seriesSuggestions`, `perAlternativeSuggestion`: the declarations rewritten with `rewritten`,

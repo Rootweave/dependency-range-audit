@@ -62,7 +62,9 @@ function printText (report: Report, out: (line: string) => void): void {
       if (a.removedVulnerable.length === 0) return
       const n = a.removedVulnerable.length
       if (a.removedExcluded) {
-        console.log(`  the suggested range also excludes ${n} known-vulnerable ${n === 1 ? 'version' : 'versions'} the registry has since removed or yanked (${summarize(a.removedVulnerable.map((v) => v.version))})`)
+        // Malicious-release ids stay visible; the others are in --json.
+        const mal = [...new Set(a.removedVulnerable.flatMap((v) => v.advisories))].filter((id) => /^MAL-/.test(id)).sort()
+        console.log(`  the suggested range also excludes ${n} known-vulnerable ${n === 1 ? 'version' : 'versions'} the registry has since removed or yanked (${summarize(a.removedVulnerable.map((v) => v.version))}${mal.length > 0 ? `; ${mal.join(', ')}` : ''}), which a lockfile from that time may hold`)
         return
       }
       const all = [...new Set(a.removedVulnerable.flatMap((v) => v.advisories))].sort()
@@ -104,7 +106,7 @@ function printText (report: Report, out: (line: string) => void): void {
         const rest = sf.stillVulnerable
         const platform = ecosystems[d.ecosystem].platform
         const py = sf.platformRequirement !== null && platform !== undefined ? `, ${platform.label} ${sf.platformRequirement}${sf.platformsDropped.length > 0 ? `, which drops ${platform.name} ${sf.platformsDropped.join(', ')}` : ''}` : ''
-        console.log(`  or, for the ${sf.series} series: ${f.seriesSuggestions[i] ?? `lower bound ${sf.floor} (no rewrite verified)`} (${py.slice(2)}${py === '' ? '' : '; '}still admits ${rest.length} known-vulnerable newer ${rest.length === 1 ? 'version' : 'versions'}: ${summarize(rest)})`)
+        console.log(`  or, for the ${sf.series} series: ${f.seriesSuggestions[i] ?? `lower bound ${sf.floor} (no rewrite verified)`} (${py.slice(2)}${py === '' ? '' : '; '}still admits ${rest.length} known-vulnerable newer ${rest.length === 1 ? 'version' : 'versions'}: ${summarize(rest)}${sf.stillWithdrawn.length > 0 ? `, and ${sf.stillWithdrawn.length} since withdrawn: ${summarize(sf.stillWithdrawn)}` : ''})`)
       })
       const platform = ecosystems[d.ecosystem].platform
       if (platform !== undefined && a.platformsDropped.length > 0) {
@@ -174,6 +176,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   let skipDev = false
   let cacheDir: string | undefined
   let cacheTtl = 60
+  let cacheTtlGiven = false
   let python: string | undefined
   const ignore: string[] = []
   let sarif = false
@@ -192,9 +195,10 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
       if (value === undefined || value === '' || value.startsWith('-')) { console.error(`--cache needs a directory\n${USAGE}`); return 2 }
       cacheDir = value
     } else if (arg === '--cache-ttl' || arg.startsWith('--cache-ttl=')) {
-      const value = Number(arg === '--cache-ttl' ? argv[++i] : arg.slice('--cache-ttl='.length))
-      if (!Number.isFinite(value) || value < 0) { console.error(`--cache-ttl needs a number of minutes\n${USAGE}`); return 2 }
-      cacheTtl = value
+      const text = arg === '--cache-ttl' ? argv[++i] : arg.slice('--cache-ttl='.length)
+      if (text === undefined || !/^[0-9]+(\.[0-9]+)?$/.test(text)) { console.error(`--cache-ttl needs a number of minutes\n${USAGE}`); return 2 }
+      cacheTtl = Number(text)
+      cacheTtlGiven = true
     }
     else if (arg === '--python' || arg.startsWith('--python=')) {
       const value = arg === '--python' ? argv[++i] : arg.slice('--python='.length)
@@ -209,6 +213,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
     else if (arg === '--fix') fix = true
     else if (arg === '-h' || arg === '--help') { console.log(USAGE); return 0 } else if (arg.startsWith('-')) { console.error(`unknown option ${arg}\n${USAGE}`); return 2 } else files.push(arg)
   }
+  if (cacheTtlGiven && cacheDir === undefined) { console.error(`--cache-ttl needs --cache DIR\n${USAGE}`); return 2 }
   const named = files.length > 0
   // A directory argument stands for the manifests in its tree.
   for (let i = 0; i < files.length; i++) {
@@ -294,7 +299,11 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
     }
   }
   let sources = options.sources ?? onlineSources()
-  if (cacheDir !== undefined) sources = cachedSources(sources, resolve(cwd, cacheDir), cacheTtl * 60_000)
+  if (cacheDir !== undefined) {
+    sources = cachedSources(sources, resolve(cwd, cacheDir), cacheTtl * 60_000, Date.now, {
+      onUnusable: (error) => console.error(`warning: the cache directory ${cacheDir as string} cannot be used (${error instanceof Error ? error.message : String(error)}); going on without it`)
+    })
+  }
   // Development sections: what only the project's own developers install.
   const DEV_WORDS = 'dev|develop|development|devDependencies|require-dev|dev-packages|dev-dependencies|dev_dependencies|add_development_dependency|test|tests|testing|doc|docs|documentation|lint|linting|typing|types|style|check|ci'
   const isDev = (section: string): boolean => new RegExp(`(^|[.\\s_:,()-])(${DEV_WORDS})([.\\s_:,()-]|$)`, 'i').test(section)

@@ -87,8 +87,8 @@ export interface RangeAudit {
    */
   removedVulnerable: VulnerableVersion[]
   /**
-   * For 'raise-floor' with a rewrite: every removedVulnerable version lies below safeFloor, so the rewritten range
-   * excludes them too.
+   * For 'raise-floor' with a rewrite: `rewritten` admits none of the removedVulnerable versions (checked against
+   * them, as if they were published).
    */
   removedExcluded: boolean
   /** Malicious-package advisories (OSV MAL- records) that cover every version of the package. */
@@ -115,6 +115,8 @@ export interface SeriesFloor {
   platformsDropped: string[]
   /** Admitted versions at or above `floor` that are known to be vulnerable. */
   stillVulnerable: string[]
+  /** Withdrawn known-vulnerable versions (see RangeAudit.removedVulnerable) that `rewritten` still admits. */
+  stillWithdrawn: string[]
 }
 
 export function auditRange (eco: Ecosystem, name: string, range: string, published: PublishedVersion[], records: OsvRecord[], context?: AuditContext): RangeAudit {
@@ -164,17 +166,27 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
   }
   const yanked = published.filter((p) => p.yanked === true).map((p) => p.version)
   const removedVulnerable: VulnerableVersion[] = []
-  if (removed.size > 0 || yanked.length > 0) {
+  // As if the withdrawn versions were (still, or no longer yanked) published.
+  const withdrawn = new Set([...removed, ...yanked])
+  const all = [...published.map((p) => (p.yanked === true ? { ...p, yanked: false } : p)), ...[...removed].map((version) => ({ version }))]
+  if (withdrawn.size > 0) {
     try {
-      // As if the withdrawn versions were (still, or no longer yanked) published.
-      const withdrawn = new Set([...removed, ...yanked])
-      const all = [...published.map((p) => (p.yanked === true ? { ...p, yanked: false } : p)), ...[...removed].map((version) => ({ version }))]
       for (const v of eco.admitted(range, all, context)) {
         if (!withdrawn.has(v) || admitted.includes(v)) continue
         const ids = advisoriesOf(v)
         if (ids.length > 0) removedVulnerable.push({ version: v, advisories: ids })
       }
     } catch {}
+  }
+  // The withdrawn vulnerable versions a suggested range still admits (null: it could not be evaluated).
+  const withdrawnAdmittedBy = (candidate: string): string[] | null => {
+    if (removedVulnerable.length === 0) return []
+    try {
+      const got = new Set(eco.admitted(candidate, all, context))
+      return removedVulnerable.map((v) => v.version).filter((v) => got.has(v))
+    } catch {
+      return null
+    }
   }
   // A malicious package: a MAL- record that covers every version: its ranges start at zero (and fix nothing), or its
   // version list holds every version the registry has (npm's 0.0.1-security placeholders aside). MAL- records for
@@ -240,6 +252,8 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     } catch {
       return null
     }
+    // Nor a withdrawn vulnerable version (a lockfile may hold one).
+    if (withdrawnAdmittedBy(candidate)?.length !== 0) return null
     return candidate
   }
   const newest = (vulnerable[vulnerable.length - 1] as VulnerableVersion).version
@@ -273,10 +287,12 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     // A higher floor that leaves the same vulnerable versions as the previous one adds nothing.
     const previous = seriesFloors[seriesFloors.length - 1]
     if (previous !== undefined && previous.stillVulnerable.join('\0') === stillVulnerable.join('\0')) continue
+    const seriesRewritten = eco.raiseFloor(range, candidate, published, context)
     seriesFloors.push({
       series,
       floor: candidate,
-      rewritten: eco.raiseFloor(range, candidate, published, context),
+      rewritten: seriesRewritten,
+      stillWithdrawn: seriesRewritten === null ? [] : withdrawnAdmittedBy(seriesRewritten) ?? removedVulnerable.map((v) => v.version),
       platformRequirement: platformOf(candidate),
       platformsDropped: droppedBy(admittedFrom(candidate)),
       stillVulnerable
@@ -290,7 +306,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     status: 'raise-floor',
     safeFloor: floor,
     rewritten,
-    removedExcluded: rewritten !== null && removedVulnerable.length > 0 && removedVulnerable.every((v) => eco.compare(v.version, floor) < 0),
+    removedExcluded: rewritten !== null && removedVulnerable.length > 0 && withdrawnAdmittedBy(rewritten)?.length === 0,
     platformRequirement: platformOf(floor),
     platformsDropped: droppedBy(admittedFrom(floor)),
     unevaluated: [...unevaluated].sort()

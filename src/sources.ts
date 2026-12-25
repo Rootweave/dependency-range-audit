@@ -8,6 +8,12 @@ export interface Sources {
   advisories: (ecosystem: Ecosystem, name: string) => Promise<OsvRecord[]>
 }
 
+/**
+ * Answers that a transient failure left incomplete (a Go module's version list without its retractions, because the
+ * go.mod could not be fetched): correct enough for this run, but not to be cached.
+ */
+export const incompleteAnswers = new WeakSet<object>()
+
 export type Ecosystem = 'PyPI' | 'npm' | 'crates.io' | 'Packagist' | 'RubyGems' | 'NuGet' | 'Go' | 'Hex'
 
 export class SourceError extends Error {
@@ -254,7 +260,9 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
               // Retractions are declared in the go.mod of the newest version.
               const versions = goVersions(list)
               const newest = versions.map((v) => v.version).filter(isValidGoVersion).sort(compareGoVersions).at(-1)
-              const mod = newest === undefined ? null : await getText(fetchFn, `${base}/${encodeURIComponent(newest)}.mod`).catch(() => null)
+              let failed = false
+              const mod = newest === undefined ? null : await getText(fetchFn, `${base}/${encodeURIComponent(newest)}.mod`).catch(() => { failed = true; return null })
+              if (failed) incompleteAnswers.add(versions)
               return mod === null ? versions : goVersions(list, goRetractions(mod, compareGoVersions))
             })()
           : ecosystem === 'NuGet'
