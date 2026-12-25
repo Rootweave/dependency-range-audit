@@ -31,7 +31,7 @@ and `Skipped` (exported by the package) are the precise definition.
     the versions the project supports that no admitted release from there on supports.
   - `nextSafeOutside`: for `no-safe-version`, the next safe release outside the range.
   - `seriesFloors`: `[{ "series", "floor", "rewritten", "platformRequirement", "platformsDropped",
-    "stillVulnerable" }]`, lower bounds that make an older release series safe.
+    "stillVulnerable", "stillWithdrawn" }]`, lower bounds that make an older release series safe.
   - `perAlternative`: for ranges with alternatives, each alternative raised to its own safe lower bound.
   - `unevaluated`: advisories whose ranges could not be evaluated.
   - `removedVulnerable`: `[{ "version", "advisories" }]`, known-vulnerable versions the range admits that the registry
