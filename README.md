@@ -282,6 +282,19 @@ as annotations on the manifest lines:
     sarif_file: range-audit.sarif
 ```
 
+Jobs that run the tool several times (one per package of a monorepo, or a
+matrix) can share answers with `--cache` and the cache action; the time to
+live still applies to restored entries:
+
+```yaml
+- uses: actions/cache@v4
+  with:
+    path: .range-audit-cache
+    key: range-audit-${{ github.run_id }}
+    restore-keys: range-audit-
+- run: npx --yes @rootweave/dependency-range-audit@0.5.0 --cache .range-audit-cache --cache-ttl 30 packages/a packages/b
+```
+
 The tool sends package names (not versions or file contents) to the
 registries (pypi.org, registry.npmjs.org, index.crates.io,
 repo.packagist.org, rubygems.org, api.nuget.org, proxy.golang.org, hex.pm) and to the OSV API
