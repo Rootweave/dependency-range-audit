@@ -51,28 +51,32 @@ function printText (report: Report, out: (line: string) => void): void {
   const console = { log: out }
   for (const f of report.findings) {
     const { declared: d, audit: a } = f
-    const extra = (): void => {
+    const malicious = (): void => {
       if (a.malicious.length > 0) console.log(`  OSV lists this package as malicious: ${a.malicious.join(', ')}`)
-      if (a.removedVulnerable.length > 0) {
-        const ids = [...new Set(a.removedVulnerable.flatMap((v) => v.advisories))].sort()
-        console.log(`  also admitted ${a.removedVulnerable.length} known-vulnerable ${a.removedVulnerable.length === 1 ? 'version' : 'versions'} the registry has since removed (${summarize(a.removedVulnerable.map((v) => v.version))}; ${ids.join(', ')}): a lockfile from that time may hold one`)
-      }
+    }
+    const withdrawn = (): void => {
+      if (a.removedVulnerable.length === 0) return
+      const ids = [...new Set(a.removedVulnerable.flatMap((v) => v.advisories))].sort()
+      console.log(`  ${a.status === 'ok' || a.status === 'no-versions' ? 'it' : 'it also'} admitted ${a.removedVulnerable.length} known-vulnerable ${a.removedVulnerable.length === 1 ? 'version' : 'versions'} the registry has since removed or yanked (${summarize(a.removedVulnerable.map((v) => v.version))}; ${ids.join(', ')}): a lockfile from that time may hold one`)
     }
     if (a.status === 'ok') {
       if (a.malicious.length > 0 || a.removedVulnerable.length > 0) {
         console.log(`${d.file}${d.line > 0 ? `:${d.line}` : ''} [${d.section}] ${d.text}`)
-        extra()
+        if (d.note !== undefined) console.log(`  note: ${d.note}`)
+        malicious()
+        withdrawn()
       }
       continue
     }
     console.log(`${d.file}${d.line > 0 ? `:${d.line}` : ''} [${d.section}] ${d.text}`)
     if (d.note !== undefined) console.log(`  note: ${d.note}`)
-    extra()
+    malicious()
     if (d.ecosystem === 'Go' && a.published === 0) console.log('  note: the module proxy lists no tagged versions of this module (pseudo-versions only)')
     if (a.status === 'no-versions') {
       console.log(a.published === 0
         ? '  the registry has no versions of this package (a virtual, private or removed package?)'
         : '  admits no published version')
+      withdrawn()
       continue
     }
     const ids = a.distinct
@@ -101,13 +105,15 @@ function printText (report: Report, out: (line: string) => void): void {
       console.log(`  the newest admitted version is vulnerable; ${a.nextSafeOutside !== null ? `the next safe version, ${a.nextSafeOutside}${python(a.platformRequirement, a.platformsDropped, d.ecosystem)}, is outside the range` : 'no safe newer version is published'}`)
     }
     if (a.unevaluated.length > 0) console.log(`  could not evaluate: ${a.unevaluated.join(', ')}`)
+    withdrawn()
   }
   for (const e of report.errors) console.log(`${e.declared.file}:${e.declared.line} ${e.declared.text}\n  error: ${e.error}`)
   const bad = report.findings.filter((f) => f.audit.vulnerable.length > 0).length
   const unreadable = report.unreadable ?? []
   for (const u of unreadable) console.log(`${u.file}\n  error: ${u.error}`)
-  const malicious = report.findings.filter((f) => f.audit.malicious.length > 0).length
-  console.log(`\n${report.findings.length} ranges audited, ${bad} admit known-vulnerable versions,${malicious > 0 ? ` ${malicious} known-malicious ${malicious === 1 ? 'package' : 'packages'},` : ''} ${report.skipped.length} declarations skipped, ${report.errors.length + unreadable.length} errors.`)
+  const malicious = new Set(report.findings.filter((f) => f.audit.malicious.length > 0).map((f) => `${f.declared.ecosystem}/${f.declared.name}`)).size
+  const withdrawnCount = report.findings.filter((f) => f.audit.removedVulnerable.length > 0).length
+  console.log(`\n${report.findings.length} ranges audited, ${bad} admit known-vulnerable versions,${malicious > 0 ? ` ${malicious} known-malicious ${malicious === 1 ? 'package' : 'packages'},` : ''}${withdrawnCount > 0 ? ` ${withdrawnCount} admitted since-withdrawn vulnerable versions,` : ''} ${report.skipped.length} declarations skipped, ${report.errors.length + unreadable.length} errors.`)
 }
 
 const MANIFEST = /^(package\.json|pyproject\.toml|go\.mod|mix\.exs|Cargo\.toml|composer\.json|Gemfile|gems\.rb|Directory\.Packages\.props|Pipfile|requirements[\w.-]*\.(txt|in)|.+\.(csproj|fsproj|vbproj|gemspec))$/i
@@ -290,6 +296,9 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
     }
   }
   if (report.errors.length > 0 || unreadable > 0) return 2
-  return report.findings.some((f) => f.audit.vulnerable.length > 0 || f.audit.malicious.length > 0) ? 1 : 0
+  // Exit 1 also for a known-malicious package and for a declaration that admits nothing but withdrawn vulnerable
+  // versions (a pin on one).
+  return report.findings.some((f) => f.audit.vulnerable.length > 0 || f.audit.malicious.length > 0 ||
+    (f.audit.admitted.length === 0 && f.audit.removedVulnerable.length > 0)) ? 1 : 0
 }
 

@@ -357,12 +357,15 @@ requirements.txt:3 [requirements] requests>=2.20
   manifest only if the manifest, read again, differs in that one
   declaration and in nothing else (comments and other tables that contain
   the same text are not touched).
-- Versions that advisories list but the registry no longer has (removed,
-  often malicious releases such as event-stream 3.3.6) are checked too: the
-  report says when a range admitted one while it was published, since a
-  lockfile from that time may hold it. A dependency that OSV lists as a
-  malicious package (`MAL-` records) is reported, and sets exit status 1,
-  even when the registry has removed it.
+- Withdrawn versions are checked too: versions that advisories list but the
+  registry no longer has (removed, often compromised releases such as
+  event-stream 3.3.6; for npm from any advisory, elsewhere from malicious-
+  package records only, as other version lists hold git tags) and yanked
+  releases. The report says when a range admitted one while it was
+  available, since a lockfile from that time may hold it; a declaration that
+  admits nothing else (a pin on one) sets exit status 1. A dependency that
+  OSV lists as a malicious package (a `MAL-` record covering every version)
+  is reported and sets exit status 1, even when the registry has removed it.
 - Advisories whose ranges cannot be evaluated (a bound that is not a valid
   version, such as PyTorch's `2.6.0-cu124`) are reported, not ignored.
 - Markers (`; python_version < "3.8"`) are kept but not evaluated: every

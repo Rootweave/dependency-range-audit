@@ -82,8 +82,8 @@ export interface RangeAudit {
   /** The advisories that affect admitted versions, one id per vulnerability (see distinctAdvisories). */
   distinct: string[]
   /**
-   * Known-vulnerable versions the range admits that the registry no longer lists (removed, often malicious ones such
-   * as event-stream 3.3.6): admitted while they were published, so a lockfile from that time may hold one.
+   * Known-vulnerable versions the range admits that the registry has withdrawn: removed (often malicious ones such as
+   * event-stream 3.3.6) or yanked. Admitted while they were available, so a lockfile from that time may hold one.
    */
   removedVulnerable: VulnerableVersion[]
   /** Malicious-package advisories (OSV MAL- records) that cover every version of the package. */
@@ -136,40 +136,55 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     const ids = advisoriesOf(v)
     if (ids.length > 0) vulnerable.push({ version: v, advisories: ids })
   }
-  // Versions advisories list explicitly that the registry no longer has, and whether the range admits them.
-  const removed = new Set<string>()
   const target = eco.normalizeName(name)
+  // Withdrawn versions: those advisories list but the registry no longer has, and yanked ones it still lists.
   // npm advisories list versions from the registry; elsewhere the lists also hold git tags and versions never
   // uploaded, so only malicious-package records (whose uploads are deleted) count there.
+  const publishedStrings = new Set(published.map((p) => p.version))
+  const isPublished = (v: string): boolean => publishedStrings.has(v) || published.some((p) => eco.same(p.version, v))
+  const removed = new Set<string>()
+  const addRemoved = (raw: string): void => {
+    // OSV writes Go versions without the "v" the module proxy uses.
+    const v = eco.osv === 'Go' && /^[0-9]/.test(raw) ? `v${raw}` : raw
+    if (!eco.isValid(v) || isPublished(v) || removed.has(v) || [...removed].some((r) => eco.same(r, v))) return
+    removed.add(v)
+  }
   for (const r of records) {
     if (typeof r.withdrawn === 'string' && r.withdrawn !== '') continue
     if (eco.osv !== 'npm' && !/^MAL-/.test(r.id)) continue
     for (const a of Array.isArray(r.affected) ? r.affected : []) {
       if (a?.package?.ecosystem !== eco.osv || typeof a.package.name !== 'string' || eco.normalizeName(a.package.name) !== target) continue
-      for (const v of Array.isArray(a.versions) ? a.versions : []) {
-        if (typeof v === 'string' && eco.isValid(v) && !published.some((p) => eco.same(p.version, v))) removed.add(v)
-      }
+      for (const v of Array.isArray(a.versions) ? a.versions : []) if (typeof v === 'string') addRemoved(v)
     }
   }
+  const yanked = published.filter((p) => p.yanked === true).map((p) => p.version)
   const removedVulnerable: VulnerableVersion[] = []
-  if (removed.size > 0) {
+  if (removed.size > 0 || yanked.length > 0) {
     try {
-      const withRemoved = eco.admitted(range, [...published, ...[...removed].map((version) => ({ version }))], context)
-      for (const v of withRemoved) {
-        if (!removed.has(v)) continue
+      // As if the withdrawn versions were (still, or no longer yanked) published.
+      const withdrawn = new Set([...removed, ...yanked])
+      const all = [...published.map((p) => (p.yanked === true ? { ...p, yanked: false } : p)), ...[...removed].map((version) => ({ version }))]
+      for (const v of eco.admitted(range, all, context)) {
+        if (!withdrawn.has(v) || admitted.includes(v)) continue
         const ids = advisoriesOf(v)
         if (ids.length > 0) removedVulnerable.push({ version: v, advisories: ids })
       }
     } catch {}
   }
-  // A malicious package: a MAL- record that covers every version (introduced 0, nothing fixed, no version list).
-  // MAL- records for some versions only (a compromised release of a real package) are advisories like any other.
+  // A malicious package: a MAL- record that covers every version: its ranges start at zero (and fix nothing), or its
+  // version list holds every version the registry has (npm's 0.0.1-security placeholders aside). MAL- records for
+  // some versions only (a compromised release of a real package) are advisories like any other.
+  const ZERO = new Set(['0', '0.0.0', '0.0.0-0'])
+  const real = published.map((p) => p.version).filter((v) => !/-security$/.test(v))
   const malicious = records.filter((r) => {
     if (!/^MAL-/.test(r.id) || (typeof r.withdrawn === 'string' && r.withdrawn !== '')) return false
-    return (Array.isArray(r.affected) ? r.affected : []).some((a) =>
-      a?.package?.ecosystem === eco.osv && typeof a.package.name === 'string' && eco.normalizeName(a.package.name) === target &&
-      !(Array.isArray(a.versions) && a.versions.length > 0) && Array.isArray(a.ranges) && a.ranges.length > 0 &&
-      a.ranges.every((range) => Array.isArray(range.events) && range.events.length > 0 && range.events.every((e) => e.introduced === '0')))
+    return (Array.isArray(r.affected) ? r.affected : []).some((a) => {
+      if (a?.package?.ecosystem !== eco.osv || typeof a.package.name !== 'string' || eco.normalizeName(a.package.name) !== target) return false
+      const ranges = (Array.isArray(a.ranges) ? a.ranges : []).filter((range) => range?.type !== 'GIT')
+      if (ranges.length > 0 && ranges.every((range) => Array.isArray(range.events) && range.events.length > 0 && range.events.every((e) => typeof e.introduced === 'string' && ZERO.has(e.introduced)))) return true
+      const listed = Array.isArray(a.versions) ? a.versions.filter((v): v is string => typeof v === 'string') : []
+      return listed.length > 0 && real.every((v) => listed.some((l) => l === v || eco.same(l, v)))
+    })
   }).map((r) => r.id).sort()
   const result: RangeAudit = {
     status: 'ok',

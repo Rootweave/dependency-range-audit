@@ -44,12 +44,12 @@ async function getJson (fetchFn: Fetch, url: string, init: RequestInit = {}, not
   throw new SourceError(`${url}: ${String(lastError)}`)
 }
 
-async function getText (fetchFn: Fetch, url: string): Promise<string | null> {
+async function getText (fetchFn: Fetch, url: string, absent: number[] = [404, 410]): Promise<string | null> {
   let lastError: unknown
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const response = await fetchFn(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(60_000) })
-      if (response.status === 404 || response.status === 410) return null
+      if (absent.includes(response.status)) return null
       if (response.status === 429 || response.status >= 500) {
         lastError = new SourceError(`${url}: HTTP ${response.status}`)
         await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt))
@@ -248,7 +248,8 @@ export function onlineSources (options: OnlineOptions = {}): Sources {
           : ecosystem === 'Go'
           ? (async () => {
               const base = `${goProxy}/${goEscape(name).split('/').map(encodeURIComponent).join('/')}/@v`
-              const list = await getText(fetchFn, `${base}/list`)
+              // The proxy answers 403 for modules it blocks (known-malicious ones): no versions.
+              const list = await getText(fetchFn, `${base}/list`, [403, 404, 410])
               if (list === null || list.trim() === '') return []
               // Retractions are declared in the go.mod of the newest version.
               const versions = goVersions(list)

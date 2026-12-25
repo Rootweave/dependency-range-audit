@@ -206,3 +206,12 @@ test('a known-malicious dependency sets exit status 1', async () => {
   assert.match(out.join('\n'), /OSV lists this package as malicious: MAL-2025-1/)
   assert.match(out.join('\n'), /1 known-malicious package,/)
 })
+
+test('review 13: a pin on a removed vulnerable version sets exit status 1', async () => {
+  const src = { versions: async () => [{ version: '3.3.4' }, { version: '4.0.0' }], advisories: async (e, n) => [{ id: 'GHSA-x', affected: [{ package: { ecosystem: e, name: n }, versions: ['3.3.6'], ranges: [{ type: 'SEMVER', events: [{ introduced: '3.3.6' }, { fixed: '4.0.0' }] }] }] }] }
+  const cwd = mkdtempSync(join(tmpdir(), 'dra-pin-'))
+  writeFileSync(join(cwd, 'package.json'), '{"dependencies": {"event-stream": "3.3.6"}}')
+  const out = []
+  assert.equal(await runCli(['package.json'], { sources: src, cwd, out: (l) => out.push(l), err: () => {} }), 1)
+  assert.match(out.join('\n'), /it admitted 1 known-vulnerable version the registry has since removed or yanked \(3\.3\.6; GHSA-x\)/)
+})

@@ -425,3 +425,17 @@ test('malicious: only MAL- records for every version; removed versions outside n
   const tags = [{ id: 'PYSEC-1', affected: [{ package: { ecosystem: 'PyPI', name: 'requests' }, versions: ['0.0.1', 'v0.10.5'], ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '2.0' }] }] }] }]
   assert.deepEqual(auditRange(pypi, 'requests', '', pub('1.0', '2.0'), tags).removedVulnerable, [])
 })
+
+test('review 13: malicious records with version lists, GIT and 0.0.0 ranges; yanked and Go withdrawn versions', async () => {
+  const { golang } = await import('../dist/index.js')
+  const mal = (affected) => [{ id: 'MAL-1', affected: [{ package: { ecosystem: 'npm', name: 'p' }, ...affected }] }]
+  assert.deepEqual(auditRange(npm, 'p', '^1.1.0', pub('0.0.1-security'), mal({ versions: ['1.1.0', '1.2.0'], ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }] }] })).malicious, ['MAL-1'])
+  assert.deepEqual(auditRange(npm, 'p', '^1.0.0', pub('1.0.0', '1.1.0'), mal({ versions: ['1.0.0', '1.1.0'] })).malicious, ['MAL-1'])
+  assert.deepEqual(auditRange(npm, 'p', '^1.0.0', pub('1.0.0', '1.1.0'), mal({ versions: ['1.1.0'] })).malicious, [])
+  assert.deepEqual(auditRange(npm, 'p', '^1.0.0', pub('1.0.0'), mal({ ranges: [{ type: 'SEMVER', events: [{ introduced: '0.0.0-0' }] }] })).malicious, ['MAL-1'])
+  assert.deepEqual(auditRange(npm, 'p', '^1.0.0', pub('1.0.0'), mal({ ranges: [{ type: 'GIT', repo: 'x', events: [{ introduced: '0' }] }] })).malicious, [])
+  const yanked = auditRange(pypi, 'p', '>=1.0', pub('1.0', { version: '1.1', yanked: true }, '1.2'), [record('A', 'PyPI', 'p', [{ introduced: '1.1' }, { fixed: '1.2' }])])
+  assert.deepEqual(yanked.removedVulnerable.map((v) => v.version), ['1.1'])
+  const goRec = [{ id: 'MAL-2', affected: [{ package: { ecosystem: 'Go', name: 'm' }, versions: ['1.0.1'], ranges: [{ type: 'SEMVER', events: [{ introduced: '1.0.1' }, { fixed: '1.0.2' }] }] }] }]
+  assert.deepEqual(auditRange(golang, 'm', 'v1.0.0', pub('v1.0.0', 'v1.0.2'), goRec).removedVulnerable.map((v) => v.version), ['v1.0.1'])
+})
