@@ -551,7 +551,12 @@ export const packagist: Ecosystem = {
   normalizeName: (name) => name.toLowerCase(),
   isValid: (v) => composerNormalized(v) !== null,
   compare: composerCompare,
-  same: (a, b) => composerCompare(a, b) === 0,
+  // One release, as Composer sees it: "1.0" and "1.0.0" both normalize to 1.0.0.0 (version_compare orders them).
+  same: (a, b) => {
+    const na = composerNormalized(a)
+    const nb = composerNormalized(b)
+    return na !== null && nb !== null ? na === nb : composerCompare(a, b) === 0
+  },
   isPrerelease: (v) => parseStability(v) !== 'stable',
   isValidRange: (range) => {
     try { parseComposer(range); return true } catch { return false }

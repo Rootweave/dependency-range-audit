@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { auditRange, distinctAdvisories, pypi, npm, cargo, rangeContains, affects } from '../dist/index.js'
+import { auditRange, distinctAdvisories, pypi, npm, cargo, rangeContains, affects, packagist } from '../dist/index.js'
 
 const pub = (...vs) => vs.map((version) => (typeof version === 'string' ? { version } : version))
 const record = (id, ecosystem, name, events, extra = {}) => ({ id, affected: [{ package: { ecosystem, name }, ranges: [{ type: 'ECOSYSTEM', events }] }], ...extra })
@@ -438,4 +438,18 @@ test('review 13: malicious records with version lists, GIT and 0.0.0 ranges; yan
   assert.deepEqual(yanked.removedVulnerable.map((v) => v.version), ['1.1'])
   const goRec = [{ id: 'MAL-2', affected: [{ package: { ecosystem: 'Go', name: 'm' }, versions: ['1.0.1'], ranges: [{ type: 'SEMVER', events: [{ introduced: '1.0.1' }, { fixed: '1.0.2' }] }] }] }]
   assert.deepEqual(auditRange(golang, 'm', 'v1.0.0', pub('v1.0.0', 'v1.0.2'), goRec).removedVulnerable.map((v) => v.version), ['v1.0.1'])
+})
+
+test('review 14: Packagist spellings of one release are the same version', () => {
+  assert.equal(packagist.same('1.0', '1.0.0'), true)
+  assert.equal(packagist.same('v1.0.0', '1.0.0.0'), true)
+  assert.equal(packagist.same('1.0', '1.0.1'), false)
+  // A MAL- record listing "1.0" names the published 1.0.0: not a withdrawn version.
+  const live = ['0.9.0', '1.0.0', '1.1.0'].map((version) => ({ version }))
+  const records = [
+    { id: 'GHSA-a', affected: [{ package: { ecosystem: 'Packagist', name: 'v/p' }, versions: ['0.9.0'] }] },
+    { id: 'MAL-2026-2', affected: [{ package: { ecosystem: 'Packagist', name: 'v/p' }, versions: ['1.0'] }] }
+  ]
+  const a = auditRange(packagist, 'v/p', '>=0.9', live, records)
+  assert.deepEqual(a.removedVulnerable, [])
 })
