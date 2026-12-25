@@ -137,7 +137,8 @@ and, after 0.5.0, Hex (`mix.exs`).
   another package source, 1 invalid: `torch = "numpy"`), no errors; 195
   admit known-vulnerable versions that a higher lower bound excludes (every
   one with a verified rewrite), 277 have no safe version in their range.
-- Withdrawn versions, in the corpus above (2026-12-25): 340 declarations
+- Withdrawn versions, in a rerun of the PyPI, npm, crates.io and Packagist
+  declarations above (5,266 ranges, 2026-12-25): 340 declarations
   admitted known-vulnerable versions that the registries have since removed
   or yanked; for 261 of them the suggested lower bound excludes those too.
   21 admitted removed compromised releases (`MAL-` records): `debug` 4.4.2,
@@ -212,7 +213,7 @@ do not install. A section is recognized by its name only.
 `--ignore` leaves out an advisory you have assessed, by its id or any of its
 aliases (repeatable, or comma-separated).
 `--cache DIR` keeps the registry version lists and OSV advisories it fetched
-in DIR, one file per package, and uses them for `--cache-ttl` minutes
+in DIR (two files per package), and uses them for `--cache-ttl` minutes
 (default 60), so that repeated runs (CI jobs of a monorepo, a pre-commit
 hook) ask the registries again only for what is older. Package URL lookups
 of a release's metadata are not cached. A cached answer can miss an
@@ -244,7 +245,7 @@ optionalDependencies, peerDependencies; `npm:` aliases), `pyproject.toml`
 and groups), pip requirements files (`*.txt`, `*.in`), `Pipfile` (every
 package category),
 `go.mod` (require lines and blocks, indirect ones included; replaced modules
-are skipped), `mix.exs` (dependency tuples on one line; `only:` groups go into
+are skipped), `mix.exs` (dependency tuples, also over several lines; `only:` groups go into
 the section; path, git, umbrella and private-repository dependencies are
 skipped), `Cargo.toml` (dependencies, dev- and build-dependencies, `[target.*]`
 sections, `[workspace.dependencies]`, renamed packages), `composer.json`
@@ -252,9 +253,11 @@ sections, `[workspace.dependencies]`, renamed packages), `composer.json`
 skipped), `Gemfile` and `*.gemspec`, and MSBuild project files and
 `Directory.Packages.props` (PackageReference, PackageVersion,
 GlobalPackageReference). A directory argument stands for the manifests in
-its tree (without `node_modules`, virtual environments, `vendor`, `target`,
-`build`, `dist` and hidden directories); without arguments, the manifests in
-the current directory are used. Declarations
+its tree (without `node_modules`, `bower_components`, virtual environments,
+`site-packages`, `vendor`, `target`, `build`, `dist`, `bin`, `obj`,
+`testdata`, hidden directories, and `deps` and `_build` next to a
+`mix.exs`); without arguments, the manifests in the current directory (not
+its subdirectories) are used. Declarations
 without a registry range (paths, URLs, git, tags, workspace inheritance) are
 counted as skipped, with the reason in `--json`; a Cargo path or git
 dependency that also has a `version` is audited by that version (what the
@@ -262,8 +265,16 @@ published crate depends on), with a note.
 
 The `--json` output is described in [docs/json-output.md](https://github.com/Rootweave/dependency-range-audit/blob/main/docs/json-output.md).
 
-Exit status: 0 if no declared range admits a known-vulnerable version, 1 if
-one does, 2 for an unreadable manifest or a registry or OSV error.
+Exit status:
+
+- 1 if a declared range admits a known-vulnerable version, a dependency is a
+  known-malicious package, or a declaration admits nothing but withdrawn
+  (removed or yanked) vulnerable versions, such as a pin on one; the summary
+  line counts each of these;
+- 2 for an unreadable manifest, an invalid package URL, or a registry or OSV
+  error (the other manifests are still audited);
+- 0 otherwise. Ranges that admit withdrawn vulnerable versions besides other
+  versions only get a note.
 
 In a CI job, pin the version you have reviewed, and decide whether a finding
 should fail the job (exit status 1) or only be reported:
@@ -282,20 +293,24 @@ as annotations on the manifest lines:
     sarif_file: range-audit.sarif
 ```
 
-Jobs that run the tool several times (one per package of a monorepo, or a
-matrix) can share answers with `--cache` and the cache action; the time to
-live still applies to restored entries:
+One run fetches each package once. A job that runs the tool several times,
+such as once per package of a monorepo with a separate result for each,
+can share answers between the runs with `--cache`:
 
 ```yaml
-- uses: actions/cache@v4
-  with:
-    path: .range-audit-cache
-    key: range-audit-${{ github.run_id }}
-    restore-keys: range-audit-
-- run: npx --yes @rootweave/dependency-range-audit@0.5.0 --cache .range-audit-cache --cache-ttl 30 packages/a packages/b
+- run: |
+    for p in packages/*; do
+      npx --yes @rootweave/dependency-range-audit@0.5.0 --cache .range-audit-cache --sarif "$p" > "$(basename "$p").sarif" || [ $? -eq 1 ]
+    done
 ```
 
-The tool sends package names (not versions or file contents) to the
+The SARIF rules are `admits-vulnerable-versions` (warning),
+`no-safe-version-in-range` (error), `malicious-package` (error) and
+`admitted-withdrawn-versions` (warning when the declaration admits nothing
+else, otherwise a note, also on a line that has another result).
+
+The tool sends package names (not file contents; versions only for a
+package URL that names one) to the
 registries (pypi.org, registry.npmjs.org, index.crates.io,
 repo.packagist.org, rubygems.org, api.nuget.org, proxy.golang.org, hex.pm) and to the OSV API
 (api.osv.dev); it needs network access.
@@ -332,6 +347,9 @@ requirements.txt:3 [requirements] requests>=2.20
   4 vulnerabilities: GHSA-9hjg-9r4m-mvj7, GHSA-9wx4-h78v-vm56, GHSA-gc5v-m9x4-r6x2, GHSA-j8r2-6x86-q33q
   smallest safe lower bound: 2.33.0 (Requires-Python >=3.10)
   suggested: requests>=2.33.0
+  the suggested range also excludes 2 known-vulnerable versions the registry has since withdrawn (yanked 2.32.0, 2.32.1), which a lockfile from that time may hold
+
+1 range audited, 1 admits known-vulnerable versions, 0 declarations skipped, 0 errors.
 ```
 
 - A version is *admitted* if the ecosystem's installer could pick it for the
@@ -352,6 +370,11 @@ requirements.txt:3 [requirements] requests>=2.20
   names one; a floating range such as `1.*` admits the versions it can
   restore to, the ones that match the float). NuGet installs the lowest admitted version, so for NuGet a
   vulnerable lower bound is what gets installed; the report says so.
+  For Go, a `go.mod` requirement is a minimum: the required version and every
+  newer one are admitted (minimal version selection installs the required
+  one unless another module requires more; retracted and excluded versions
+  are not admitted). For Hex, Elixir's `Version.match?` with pre-releases
+  allowed, as Hex's resolver (hex_solver) matches them.
   Gemfile and gemspec declarations are read when their arguments are string
   literals on one line; others are listed as skipped.
 - The *smallest safe lower bound* is the smallest admitted version above
@@ -384,13 +407,14 @@ requirements.txt:3 [requirements] requests>=2.20
   declaration and in nothing else (comments and other tables that contain
   the same text are not touched).
 - Withdrawn versions are checked too: versions that advisories list but the
-  registry no longer has (removed, often compromised releases such as
+  registry no longer has (*removed*, often compromised releases such as
   event-stream 3.3.6; for npm from any advisory, elsewhere from malicious-
-  package records only, as other version lists hold git tags) and yanked
-  releases. The report says when a range admitted one while it was
-  available, since a lockfile from that time may hold it (in one line when
-  the suggested lower bound excludes it anyway); a declaration that
-  admits nothing else (a pin on one) sets exit status 1. A dependency that
+  package records only, as other version lists hold git tags) and *yanked*
+  releases (still downloadable, but skipped by new resolutions). The report
+  says when a range admitted one while it was available, since a lockfile
+  from that time may hold it (in one line when the suggested lower bound
+  excludes it anyway, and with the ones it still admits otherwise); a
+  declaration that admits nothing else (a pin on one) sets exit status 1. A dependency that
   OSV lists as a malicious package (a `MAL-` record covering every version)
   is reported and sets exit status 1, even when the registry has removed it.
 - Advisories whose ranges cannot be evaluated (a bound that is not a valid
@@ -426,6 +450,10 @@ requirements.txt:3 [requirements] requests>=2.20
   version's go.mod) and excluded versions are never suggested; private
   modules (GONOPROXY or GOPRIVATE) are skipped. After `--fix`, run
   `go mod tidy`, which updates go.sum and may raise the go directive.
+- Hex: only hex.pm; dependencies from organizations or other repositories,
+  path, git and umbrella dependencies are skipped; `mix.lock` is not read.
+  Requirements are read from dependency tuples whose name and requirement
+  are literals (module attributes and function calls are skipped).
 - Release series are the first two version numbers; projects whose
   maintained lines are organized differently get less useful series floors.
 - A rewritten Cargo requirement is checked on the published versions and on

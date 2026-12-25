@@ -2,26 +2,55 @@
 
 ## Unreleased
 
+- Hex (Elixir): `mix.exs` dependency tuples (multi-line ones too; `only:
+  :dev`/`:test` as development sections), Elixir's requirement syntax as
+  Hex's resolver uses it (pre-releases included), hex.pm versions (waiting
+  for its rate limit), rewrites (`~> 1.6.0 and >= 1.6.19`) and `--fix` (also
+  for aligned and multi-line tuples). `deps/` and `_build/` are skipped next
+  to a mix.exs only.
+- Package URLs for NuGet, Go modules and Hex (`pkg:nuget/...`,
+  `pkg:golang/...` with a version, a version without "v" or a commit,
+  `pkg:hex/...`); NuGet SemVer 2.0.0 releases.
+- Withdrawn versions (changes results): known-vulnerable versions that a
+  range admitted while they were available and that the registry has since
+  removed (event-stream 3.3.6, debug 4.4.2) or yanked (tokio 1.54.0) are
+  reported, each marked removed or yanked.
+  - A declaration that admits nothing but withdrawn vulnerable versions, such
+    as a pin on one, now sets exit status 1 (0.5.0 exited 0).
+  - Ranges that also admit other versions get a note (exit status unchanged);
+    when the suggested range excludes them anyway the note is one line.
+    Series suggestions name the withdrawn versions they still admit;
+    per-alternative suggestions that would admit one are not offered.
+- Known-malicious packages (an OSV `MAL-` record that covers every version)
+  are reported and set exit status 1, also when the registry has removed them.
+- JSON: new `audit` fields `withdrawnVulnerable` (`version`, `advisories`,
+  `withdrawn`: `removed` or `yanked`), `withdrawnExcluded`, `stillWithdrawn`,
+  `malicious`, and `stillWithdrawn` in each of `seriesFloors`.
+  `platformsDropped` for Rust is now a list of versions (`["1.65", ...,
+  "1.70"]`, was `["1.65 to 1.70"]`).
+- SARIF: new rules `malicious-package` (error) and
+  `admitted-withdrawn-versions` (warning when the declaration admits nothing
+  else, note otherwise). Code scanning shows these as new alerts.
+- Text: the summary line counts known-malicious packages, declarations that
+  admit only withdrawn vulnerable versions, declarations that also admitted
+  some, and development declarations left out by `--skip-dev`; singular forms
+  ("1 range audited"). Errors are printed once (on stderr too only with
+  `--json` or `--sarif`). The help text lists one option per line.
 - `--cache DIR` and `--cache-ttl MINUTES`: registry and OSV answers kept on
   disk between runs (also `cachedSources` in the API). Entries of another
   release or shape are fetched again; answers a transient failure left
   incomplete are not cached; an unusable directory gives one warning.
-- Removed versions: known-vulnerable versions a range admitted while they
-  were published (event-stream 3.3.6) are reported; known-malicious packages
-  (OSV `MAL-` records) are reported and set exit status 1. Withdrawn versions
-  the suggested range excludes anyway get a one-line note (`removedExcluded`);
-  series suggestions list the withdrawn versions they still admit
-  (`stillWithdrawn`), and per-alternative suggestions that admit one are not
-  offered.
-- Package URLs for NuGet, Go modules and Hex (`pkg:nuget/...`,
-  `pkg:golang/...` with a version, a version without "v" or a commit,
-  `pkg:hex/...`); NuGet SemVer 2.0.0 releases; retries for registry reads.
-- mix.exs: `--fix` for aligned and multi-line tuples; `deps/` and `_build/`
-  are skipped only next to a mix.exs.
-- Hex (Elixir): `mix.exs` dependency tuples (multi-line ones too), Elixir's
-  requirement syntax as Hex's resolver uses it (pre-releases included), hex.pm
-  versions (waiting for its rate limit), rewrites (`~> 1.6.0 and >= 1.6.19`)
-  and `--fix`; Mix's deps/ and _build/ are not searched.
+- `--version`. `--json` together with `--sarif` is a usage error (it used to
+  print SARIF).
+- Without arguments, the tool reads the manifests a directory argument finds,
+  in the current directory only (`requirements-dev.txt`, `requirements.in`
+  and `gems.rb` were missed).
+- Results: Packagist versions that Composer normalizes alike ("1.0",
+  "1.0.0") are the same release; the Go module proxy's 403 (a blocked,
+  usually malicious module) means no versions instead of an error; registry
+  reads are retried, honouring Retry-After.
+- Library: `WithdrawnVersion`, `SeriesFloor`, `CacheOptions` and
+  `OnlineOptions` types are exported.
 
 ## 0.5.0 (2026-12-24)
 
