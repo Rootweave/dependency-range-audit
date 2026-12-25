@@ -50,6 +50,14 @@ test('a damaged entry is fetched again; a failed fetch is not cached; an unusabl
   for (const f of readdirSync(dir)) writeFileSync(join(dir, f), '{"time":')
   await cached.versions('npm', 'a')
   assert.equal(calls.length, 2)
+  // Valid JSON of another shape is not used either.
+  for (const data of [5, null, [{ version: 1 }], [{ version: '1', yanked: 'yes' }], {}]) {
+    for (const f of readdirSync(dir)) writeFileSync(join(dir, f), JSON.stringify({ time: Date.now(), data }))
+    assert.deepEqual(await cached.versions('npm', 'a'), [{ version: '1.0.0' }, { version: '2.0.0', yanked: true }])
+  }
+  for (const f of readdirSync(dir)) writeFileSync(join(dir, f), JSON.stringify({ time: Date.now(), data: [{ notAnId: 1 }] }))
+  assert.deepEqual(await cached.advisories('npm', 'a'), [{ id: 'GHSA-a', affected: [] }])
+  assert.equal(calls.length, 8)
   let fail = true
   const flaky = cachedSources({ versions: async () => { if (fail) throw new Error('down'); return [] }, advisories: async () => [] }, dir)
   await assert.rejects(flaky.versions('npm', 'b'), /down/)

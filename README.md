@@ -213,6 +213,8 @@ in DIR, one file per package, and uses them for `--cache-ttl` minutes
 hook) ask the registries again only for what is older. Package URL lookups
 of a release's metadata are not cached. A cached answer can miss an
 advisory published since it was fetched; a short time to live limits that.
+The report is only as trustworthy as the directory: do not use one that
+others can write to.
 
 A raised lower bound can require a newer platform than the project
 supports. The report gives each suggested release's requirement and the
