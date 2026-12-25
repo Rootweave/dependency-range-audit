@@ -137,6 +137,12 @@ and, after 0.5.0, Hex (`mix.exs`).
   another package source, 1 invalid: `torch = "numpy"`), no errors; 195
   admit known-vulnerable versions that a higher lower bound excludes (every
   one with a verified rewrite), 277 have no safe version in their range.
+- Removed versions, in the corpus above (2026-12-25): 21 declarations
+  admitted known-vulnerable versions that the registries have since
+  removed, most of them compromised releases: `debug` 4.4.2 and `wrap-ansi`
+  9.0.1 (MAL-2025-46974, MAL-2025-46983; declared by express, eslint, mocha,
+  socket.io, gatsby, ...) and `num2words` 0.5.15 and 0.5.16 (MAL-2025-6794).
+  A lockfile created while they were published may hold them.
 - The same PyPI declarations, written unchanged as one `requirements.txt`
   per project and scanned with OSV-Scanner 2.8.1
   (`scripts/compare-osv-scanner`): OSV-Scanner flags 133 (project,
