@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-25)
 
 - Hex (Elixir): `mix.exs` dependency tuples (multi-line ones too; `only:
   :dev`/`:test` as development sections), Elixir's requirement syntax as
