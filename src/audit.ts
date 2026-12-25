@@ -86,7 +86,7 @@ export interface RangeAudit {
    * as event-stream 3.3.6): admitted while they were published, so a lockfile from that time may hold one.
    */
   removedVulnerable: VulnerableVersion[]
-  /** Malicious-package advisories (OSV MAL- records) for the package itself. */
+  /** Malicious-package advisories (OSV MAL- records) that cover every version of the package. */
   malicious: string[]
   /**
    * Lower bounds below safeFloor that make an older release series safe (e.g. Django 5.2.19 when some 6.0 versions
@@ -139,8 +139,11 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
   // Versions advisories list explicitly that the registry no longer has, and whether the range admits them.
   const removed = new Set<string>()
   const target = eco.normalizeName(name)
+  // npm advisories list versions from the registry; elsewhere the lists also hold git tags and versions never
+  // uploaded, so only malicious-package records (whose uploads are deleted) count there.
   for (const r of records) {
     if (typeof r.withdrawn === 'string' && r.withdrawn !== '') continue
+    if (eco.osv !== 'npm' && !/^MAL-/.test(r.id)) continue
     for (const a of Array.isArray(r.affected) ? r.affected : []) {
       if (a?.package?.ecosystem !== eco.osv || typeof a.package.name !== 'string' || eco.normalizeName(a.package.name) !== target) continue
       for (const v of Array.isArray(a.versions) ? a.versions : []) {
@@ -159,7 +162,15 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
       }
     } catch {}
   }
-  const malicious = records.filter((r) => /^MAL-/.test(r.id) && !(typeof r.withdrawn === 'string' && r.withdrawn !== '')).map((r) => r.id).sort()
+  // A malicious package: a MAL- record that covers every version (introduced 0, nothing fixed, no version list).
+  // MAL- records for some versions only (a compromised release of a real package) are advisories like any other.
+  const malicious = records.filter((r) => {
+    if (!/^MAL-/.test(r.id) || (typeof r.withdrawn === 'string' && r.withdrawn !== '')) return false
+    return (Array.isArray(r.affected) ? r.affected : []).some((a) =>
+      a?.package?.ecosystem === eco.osv && typeof a.package.name === 'string' && eco.normalizeName(a.package.name) === target &&
+      !(Array.isArray(a.versions) && a.versions.length > 0) && Array.isArray(a.ranges) && a.ranges.length > 0 &&
+      a.ranges.every((range) => Array.isArray(range.events) && range.events.length > 0 && range.events.every((e) => e.introduced === '0')))
+  }).map((r) => r.id).sort()
   const result: RangeAudit = {
     status: 'ok',
     removedVulnerable,

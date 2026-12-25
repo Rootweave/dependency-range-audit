@@ -417,3 +417,11 @@ test('removed known-vulnerable versions and malicious packages', () => {
   assert.deepEqual(mal.malicious, ['MAL-2025-1'])
   assert.equal(mal.status, 'no-versions')
 })
+
+test('malicious: only MAL- records for every version; removed versions outside npm only from MAL- records', () => {
+  const someVersions = [{ id: 'MAL-2025-46974', affected: [{ package: { ecosystem: 'npm', name: 'debug' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '4.4.2' }, { fixed: '4.4.3' }] }], versions: ['4.4.2'] }] }]
+  assert.deepEqual(auditRange(npm, 'debug', '^4.3.2', pub('4.3.2', '4.4.1', '4.4.3'), someVersions).malicious, [])
+  assert.deepEqual(auditRange(npm, 'debug', '^4.3.2', pub('4.3.2', '4.4.1', '4.4.3'), someVersions).removedVulnerable.map((v) => v.version), ['4.4.2'])
+  const tags = [{ id: 'PYSEC-1', affected: [{ package: { ecosystem: 'PyPI', name: 'requests' }, versions: ['0.0.1', 'v0.10.5'], ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '2.0' }] }] }] }]
+  assert.deepEqual(auditRange(pypi, 'requests', '', pub('1.0', '2.0'), tags).removedVulnerable, [])
+})

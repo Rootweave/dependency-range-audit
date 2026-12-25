@@ -142,4 +142,4 @@ for (const f of report.findings) {
   if (f.audit.unevaluated.length > 0) e.unevaluated++
 }
 console.log(JSON.stringify(stats, null, 1))
-writeFileSync(out, JSON.stringify({ stats, findings: report.findings.map((f) => ({ ...f.declared, status: f.audit.status, admitted: f.audit.admitted.length, vulnerable: f.audit.vulnerable.map((v) => v.version), distinct: f.audit.distinct, safeFloor: f.audit.safeFloor, rewritten: f.audit.rewritten, suggestion: f.suggestion, nextSafeOutside: f.audit.nextSafeOutside, unevaluated: f.audit.unevaluated })), errors: report.errors, skipped: report.skipped }, null, 1))
+writeFileSync(out, JSON.stringify({ stats, findings: report.findings.map((f) => ({ ...f.declared, status: f.audit.status, admitted: f.audit.admitted.length, vulnerable: f.audit.vulnerable.map((v) => v.version), distinct: f.audit.distinct, safeFloor: f.audit.safeFloor, rewritten: f.audit.rewritten, suggestion: f.suggestion, nextSafeOutside: f.audit.nextSafeOutside, unevaluated: f.audit.unevaluated, removedVulnerable: f.audit.removedVulnerable, malicious: f.audit.malicious })), errors: report.errors, skipped: report.skipped }, null, 1))
