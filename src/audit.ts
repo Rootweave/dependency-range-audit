@@ -82,6 +82,13 @@ export interface RangeAudit {
   /** The advisories that affect admitted versions, one id per vulnerability (see distinctAdvisories). */
   distinct: string[]
   /**
+   * Known-vulnerable versions the range admits that the registry no longer lists (removed, often malicious ones such
+   * as event-stream 3.3.6): admitted while they were published, so a lockfile from that time may hold one.
+   */
+  removedVulnerable: VulnerableVersion[]
+  /** Malicious-package advisories (OSV MAL- records) for the package itself. */
+  malicious: string[]
+  /**
    * Lower bounds below safeFloor that make an older release series safe (e.g. Django 5.2.19 when some 6.0 versions
    * are vulnerable): each excludes every vulnerable version up to its series, but newer series keep the listed
    * vulnerable versions.
@@ -129,8 +136,34 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     const ids = advisoriesOf(v)
     if (ids.length > 0) vulnerable.push({ version: v, advisories: ids })
   }
+  // Versions advisories list explicitly that the registry no longer has, and whether the range admits them.
+  const removed = new Set<string>()
+  const target = eco.normalizeName(name)
+  for (const r of records) {
+    if (typeof r.withdrawn === 'string' && r.withdrawn !== '') continue
+    for (const a of Array.isArray(r.affected) ? r.affected : []) {
+      if (a?.package?.ecosystem !== eco.osv || typeof a.package.name !== 'string' || eco.normalizeName(a.package.name) !== target) continue
+      for (const v of Array.isArray(a.versions) ? a.versions : []) {
+        if (typeof v === 'string' && eco.isValid(v) && !published.some((p) => eco.same(p.version, v))) removed.add(v)
+      }
+    }
+  }
+  const removedVulnerable: VulnerableVersion[] = []
+  if (removed.size > 0) {
+    try {
+      const withRemoved = eco.admitted(range, [...published, ...[...removed].map((version) => ({ version }))], context)
+      for (const v of withRemoved) {
+        if (!removed.has(v)) continue
+        const ids = advisoriesOf(v)
+        if (ids.length > 0) removedVulnerable.push({ version: v, advisories: ids })
+      }
+    } catch {}
+  }
+  const malicious = records.filter((r) => /^MAL-/.test(r.id) && !(typeof r.withdrawn === 'string' && r.withdrawn !== '')).map((r) => r.id).sort()
   const result: RangeAudit = {
     status: 'ok',
+    removedVulnerable,
+    malicious,
     admitted,
     published: published.length,
     vulnerable,

@@ -196,3 +196,13 @@ test('package URLs for NuGet, Go and Hex', async () => {
   }))
   assert.deepEqual(go.declared.map((d) => [d.file, d.name, d.range, d.line]), [['pkg:golang/example.com/m@v1.0.0', 'example.com/dep', 'v1.2.0', 0]])
 })
+
+test('a known-malicious dependency sets exit status 1', async () => {
+  const malSources = { versions: async () => [], advisories: async (e, n) => [{ id: 'MAL-2025-1', affected: [{ package: { ecosystem: e, name: n }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }] }] }] }] }
+  const cwd = mkdtempSync(join(tmpdir(), 'dra-mal-'))
+  writeFileSync(join(cwd, 'package.json'), '{"dependencies": {"bad": "^1.0.0"}}')
+  const out = []
+  assert.equal(await runCli(['package.json'], { sources: malSources, cwd, out: (l) => out.push(l), err: () => {} }), 1)
+  assert.match(out.join('\n'), /OSV lists this package as malicious: MAL-2025-1/)
+  assert.match(out.join('\n'), /1 known-malicious package,/)
+})

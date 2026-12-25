@@ -23,7 +23,8 @@ PACKAGE-URL (pkg:pypi/django@5.0, pkg:npm/express, pkg:cargo/tokio@1.40.0,
 pkg:composer/laravel/framework, pkg:gem/rails, pkg:nuget/Serilog,
 pkg:golang/github.com/gin-gonic/gin, pkg:hex/phoenix) audits the dependencies that
 release declares (its newest one without @VERSION).
-Exit status: 0 if no range admits a known-vulnerable version, 1 if one does,
+Exit status: 0 if no range admits a known-vulnerable version, 1 if one does
+(or a dependency is a known-malicious package),
 2 on errors. --fix writes the suggested ranges into the manifests: only
 verified rewrites, and only edits after which the re-read manifest differs in
 that one declaration and nothing else. --sarif prints SARIF 2.1.0 (for code
@@ -50,9 +51,23 @@ function printText (report: Report, out: (line: string) => void): void {
   const console = { log: out }
   for (const f of report.findings) {
     const { declared: d, audit: a } = f
-    if (a.status === 'ok') continue
+    const extra = (): void => {
+      if (a.malicious.length > 0) console.log(`  OSV lists this package as malicious: ${a.malicious.join(', ')}`)
+      if (a.removedVulnerable.length > 0) {
+        const ids = [...new Set(a.removedVulnerable.flatMap((v) => v.advisories))].sort()
+        console.log(`  also admitted ${a.removedVulnerable.length} known-vulnerable ${a.removedVulnerable.length === 1 ? 'version' : 'versions'} the registry has since removed (${summarize(a.removedVulnerable.map((v) => v.version))}; ${ids.join(', ')}): a lockfile from that time may hold one`)
+      }
+    }
+    if (a.status === 'ok') {
+      if (a.malicious.length > 0 || a.removedVulnerable.length > 0) {
+        console.log(`${d.file}${d.line > 0 ? `:${d.line}` : ''} [${d.section}] ${d.text}`)
+        extra()
+      }
+      continue
+    }
     console.log(`${d.file}${d.line > 0 ? `:${d.line}` : ''} [${d.section}] ${d.text}`)
     if (d.note !== undefined) console.log(`  note: ${d.note}`)
+    extra()
     if (d.ecosystem === 'Go' && a.published === 0) console.log('  note: the module proxy lists no tagged versions of this module (pseudo-versions only)')
     if (a.status === 'no-versions') {
       console.log(a.published === 0
@@ -91,7 +106,8 @@ function printText (report: Report, out: (line: string) => void): void {
   const bad = report.findings.filter((f) => f.audit.vulnerable.length > 0).length
   const unreadable = report.unreadable ?? []
   for (const u of unreadable) console.log(`${u.file}\n  error: ${u.error}`)
-  console.log(`\n${report.findings.length} ranges audited, ${bad} admit known-vulnerable versions, ${report.skipped.length} declarations skipped, ${report.errors.length + unreadable.length} errors.`)
+  const malicious = report.findings.filter((f) => f.audit.malicious.length > 0).length
+  console.log(`\n${report.findings.length} ranges audited, ${bad} admit known-vulnerable versions,${malicious > 0 ? ` ${malicious} known-malicious ${malicious === 1 ? 'package' : 'packages'},` : ''} ${report.skipped.length} declarations skipped, ${report.errors.length + unreadable.length} errors.`)
 }
 
 const MANIFEST = /^(package\.json|pyproject\.toml|go\.mod|mix\.exs|Cargo\.toml|composer\.json|Gemfile|gems\.rb|Directory\.Packages\.props|Pipfile|requirements[\w.-]*\.(txt|in)|.+\.(csproj|fsproj|vbproj|gemspec))$/i
@@ -274,6 +290,6 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
     }
   }
   if (report.errors.length > 0 || unreadable > 0) return 2
-  return report.findings.some((f) => f.audit.vulnerable.length > 0) ? 1 : 0
+  return report.findings.some((f) => f.audit.vulnerable.length > 0 || f.audit.malicious.length > 0) ? 1 : 0
 }
 

@@ -12,6 +12,20 @@ function toolVersion (): string {
 }
 
 export function toSarif (report: Report): object {
+  const location = (d: Report['findings'][number]['declared']): object[] => [{
+    physicalLocation: { artifactLocation: { uri: d.file.replace(/\\/g, '/') }, ...(d.line > 0 ? { region: { startLine: d.line } } : {}) }
+  }]
+  const extra = report.findings.flatMap((f) => {
+    const { declared: d, audit: a } = f
+    const out: object[] = []
+    if (a.malicious.length > 0) {
+      out.push({ ruleId: 'malicious-package', level: 'error', message: { text: `${d.name} is listed in OSV as a malicious package (${a.malicious.join(', ')}).` }, locations: location(d), partialFingerprints: { declaration: `${d.ecosystem}/${d.name}/${d.section}/malicious` } })
+    }
+    if (a.removedVulnerable.length > 0) {
+      out.push({ ruleId: 'admitted-removed-versions', level: 'note', message: { text: `${d.text} admitted ${a.removedVulnerable.map((v) => v.version).join(', ')} of ${d.name} while published; the registry has since removed ${a.removedVulnerable.length === 1 ? 'it' : 'them'} (${[...new Set(a.removedVulnerable.flatMap((v) => v.advisories))].join(', ')}). A lockfile from that time may hold one.` }, locations: location(d), partialFingerprints: { declaration: `${d.ecosystem}/${d.name}/${d.section}/removed` } })
+    }
+    return out
+  })
   const results = report.findings.filter((f) => f.audit.vulnerable.length > 0).map((f) => {
     const { declared: d, audit: a } = f
     const lines = [
@@ -47,11 +61,13 @@ export function toSarif (report: Report): object {
           informationUri: 'https://github.com/Rootweave/dependency-range-audit',
           rules: [
             { id: 'admits-vulnerable-versions', shortDescription: { text: 'A declared dependency range admits known-vulnerable versions; a higher lower bound excludes them.' } },
-            { id: 'no-safe-version-in-range', shortDescription: { text: 'A declared dependency range admits known-vulnerable versions and no safe version.' } }
+            { id: 'no-safe-version-in-range', shortDescription: { text: 'A declared dependency range admits known-vulnerable versions and no safe version.' } },
+            { id: 'malicious-package', shortDescription: { text: 'A declared dependency is listed in OSV as a malicious package.' } },
+            { id: 'admitted-removed-versions', shortDescription: { text: 'A declared range admitted known-vulnerable versions that the registry has since removed.' } }
           ]
         }
       },
-      results,
+      results: [...results, ...extra],
       // Manifests that could not be read are reported as failed tool executions.
       invocations: [{
         executionSuccessful: (report.unreadable ?? []).length === 0 && report.errors.length === 0,

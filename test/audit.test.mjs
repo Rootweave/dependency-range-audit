@@ -406,3 +406,14 @@ test('review 11: Hex pre-releases are candidates; per-alternative suggestions jo
   const a = auditRange(hex, 'p', '~> 1.0 or ~> 2.0', pub('1.0.0', '1.0.1', '2.0.0', '2.0.1'), rec([{ introduced: '0' }, { fixed: '1.0.1' }, { introduced: '2.0.0' }, { fixed: '2.0.1' }]))
   assert.equal(a.perAlternative, '~> 1.0 and >= 1.0.1 or ~> 2.0 and >= 2.0.1')
 })
+
+test('removed known-vulnerable versions and malicious packages', () => {
+  const rec = { id: 'GHSA-mh6f-8j2x-4483', affected: [{ package: { ecosystem: 'npm', name: 'event-stream' }, versions: ['3.3.6'], ranges: [{ type: 'SEMVER', events: [{ introduced: '3.3.6' }, { fixed: '4.0.0' }] }] }] }
+  const a = auditRange(npm, 'event-stream', '^3.3.4', pub('3.3.4', '3.3.5', '4.0.0'), [rec])
+  assert.equal(a.status, 'ok')
+  assert.deepEqual(a.removedVulnerable, [{ version: '3.3.6', advisories: ['GHSA-mh6f-8j2x-4483'] }])
+  assert.deepEqual(auditRange(npm, 'event-stream', '^4.0.0', pub('3.3.4', '4.0.0'), [rec]).removedVulnerable, [])
+  const mal = auditRange(npm, 'bad-pkg', '^1.0.0', [], [{ id: 'MAL-2025-1', affected: [{ package: { ecosystem: 'npm', name: 'bad-pkg' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }] }] }] }])
+  assert.deepEqual(mal.malicious, ['MAL-2025-1'])
+  assert.equal(mal.status, 'no-versions')
+})
