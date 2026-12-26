@@ -1,6 +1,7 @@
 // Advisories from another OSV-format source added to the OSV API's, per package: for example the records of
 // @rootweave/cve-package-advisories (CVE records whose CNA names the package, for CVEs OSV does not have yet).
-// Records the OSV answer already has (same id) are not added twice; aliases are merged later by distinctAdvisories.
+// An extra record whose id or any alias is the id or an alias of a record OSV returned is left out: OSV has the
+// vulnerability (a stale copy of the extra source must not widen OSV's ranges).
 import type { OsvRecord } from './osv.js'
 import type { Ecosystem, Sources } from './sources.js'
 
@@ -11,10 +12,9 @@ export function withExtraAdvisories (inner: Sources, lookup: ExtraLookup): Sourc
     versions: (ecosystem, name) => inner.versions(ecosystem, name),
     advisories: async (ecosystem, name) => {
       const osv = await inner.advisories(ecosystem, name)
-      const ids = new Set(osv.map((r) => r.id))
-      let extra: OsvRecord[] = []
-      try { extra = lookup(ecosystem, name) } catch {}
-      return [...osv, ...extra.filter((r) => !ids.has(r.id))]
+      const known = new Set(osv.flatMap((r) => [r.id, ...(Array.isArray(r.aliases) ? r.aliases : [])]))
+      const extra = lookup(ecosystem, name)
+      return [...osv, ...extra.filter((r) => !known.has(r.id) && !(Array.isArray(r.aliases) ? r.aliases : []).some((a) => known.has(a)))]
     }
   }
 }

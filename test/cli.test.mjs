@@ -304,3 +304,21 @@ test('--cve-records: advisories from @rootweave/cve-package-advisories added per
   const both = withExtraAdvisories({ versions: src.versions, advisories: async () => [extra] }, () => [extra])
   assert.equal((await both.advisories('npm', 'clean')).length, 1)
 })
+
+test('review 16: stale extra records give way to OSV by alias; a broken optional package is an error', async () => {
+  const osvRecord = { id: 'GHSA-xxxx', aliases: ['CVE-2026-1'], affected: [{ package: { ecosystem: 'npm', name: 'p' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.2.0' }] }] }] }
+  const stale = { id: 'CVEPKG-2026-1', aliases: ['CVE-2026-1'], affected: [{ package: { ecosystem: 'npm', name: 'p' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.4.0' }] }] }] }
+  const src = withExtraAdvisories({ versions: async () => [], advisories: async () => [osvRecord] }, () => [stale])
+  assert.deepEqual((await src.advisories('npm', 'p')).map((r) => r.id), ['GHSA-xxxx'])
+  const cwd = mkdtempSync(join(tmpdir(), 'dra-cpa2-'))
+  writeFileSync(join(cwd, 'package.json'), '{"dependencies": {"p": "^1.0.0"}}')
+  const run = async (load) => { const err = []; const code = await runCli(['package.json', '--cve-records'], { sources: { versions: async () => [{ version: '1.0.0' }], advisories: async () => [] }, cwd, out: () => {}, err: (l) => err.push(l), loadCveRecords: load }); return { code, err: err.join('\n') } }
+  const noFn = await run(async () => ({}))
+  assert.equal(noFn.code, 2)
+  assert.match(noFn.err, /cannot be used \(it has no advisoriesFor\(\)\)/)
+  const corrupt = await run(async () => ({ advisoriesFor: () => { throw new SyntaxError('Unexpected token in JSON') } }))
+  assert.equal(corrupt.code, 2)
+  assert.match(corrupt.err, /Unexpected token/)
+  const broken = await run(async () => { throw new TypeError('x is not a function') })
+  assert.match(broken.err, /could not be loaded \(x is not a function\)/)
+})

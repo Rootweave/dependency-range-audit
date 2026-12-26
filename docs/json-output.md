@@ -26,7 +26,8 @@ CHANGELOG). The TypeScript types `Report`, `Finding`, `RangeAudit`, `Declared`,
     them all), `no-safe-version` (the newest admitted version is vulnerable), `no-versions` (nothing admitted).
   - `admitted`: the published versions the range admits, ascending; `published`: how many versions the registry
     lists (0: not published there).
-  - `vulnerable`: `[{ "version", "advisories": [OSV ids] }]`; `distinct`: one id per vulnerability (aliases merged).
+  - `vulnerable`: `[{ "version", "advisories": [advisory ids] }]` (OSV ids; with `--cve-records` also `CVEPKG-...` ids of
+    @rootweave/cve-package-advisories, which are not on osv.dev); `distinct`: one id per vulnerability (aliases merged).
   - `safeFloor`, `rewritten`: the smallest safe lower bound and the range rewritten to it (null if no rewrite was
     verified).
   - `platformRequirement`, `platformsDropped`: what the suggested release needs of Python, Node.js, Rust or PHP, and

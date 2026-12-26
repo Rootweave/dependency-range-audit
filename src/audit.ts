@@ -243,7 +243,7 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
         .map((p) => p.version)
         .sort(eco.compare)
         .find((v) => advisoriesOf(v).length === 0)
-    return { ...result, status: 'no-versions', nextSafeOutside: next ?? null, platformRequirement: platformOf(next) }
+    return { ...result, status: 'no-versions', nextSafeOutside: next ?? null, platformRequirement: platformOf(next), platformsDropped: next === undefined ? [] : droppedBy(published.filter((p) => p.yanked !== true && eco.isValid(p.version) && !eco.isPrerelease(p.version) && eco.compare(p.version, next) >= 0).map((p) => p.version)) }
   }
   if (vulnerable.length === 0) return result
   // Each alternative raised to its own floor (for range syntaxes with alternatives).

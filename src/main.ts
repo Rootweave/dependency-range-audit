@@ -132,7 +132,7 @@ function printText (report: Report, out: (line: string) => void, leftOut = 0): v
       console.log(a.published === 0
         ? '  the registry has no versions of this package (a virtual, private or removed package?)'
         : a.withdrawnVulnerable.length > 0
-          ? `  admits only versions the registry has withdrawn${a.nextSafeOutside !== null ? `; the next safe version is ${a.nextSafeOutside}${python(a.platformRequirement, [], d.ecosystem)}` : ''}`
+          ? `  admits only versions the registry has withdrawn${a.nextSafeOutside !== null ? `; the next safe version is ${a.nextSafeOutside}${python(a.platformRequirement, a.platformsDropped, d.ecosystem)}` : ''}`
           : '  admits no published version')
       withdrawn()
       continue
@@ -236,6 +236,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   let json = false
   let skipDev = false
   let cveRecords = false
+  let cveRecordsBuilt: string | undefined
   let cacheDir: string | undefined
   let cacheTtl = 60
   let cacheTtlGiven = false
@@ -379,8 +380,21 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
     // An optional package, not a dependency: imported only when asked for.
     const load = options.loadCveRecords ?? (async () => await import('@rootweave/cve-package-advisories' as string) as { advisoriesFor: (ecosystem: string, name: string) => unknown[] })
     let cpa: Awaited<ReturnType<NonNullable<CliOptions['loadCveRecords']>>>
-    try { cpa = await load() } catch {
-      console.error('--cve-records needs the package @rootweave/cve-package-advisories (npm install @rootweave/cve-package-advisories)')
+    try { cpa = await load() } catch (error) {
+      const missing = /Cannot find (package|module)|ERR_MODULE_NOT_FOUND/.test(String((error as { code?: string }).code ?? '') + String(error))
+      console.error(missing
+        ? '--cve-records needs the package @rootweave/cve-package-advisories, installed next to this one (npm install @rootweave/cve-package-advisories in the project; for npx: npx -p @rootweave/dependency-range-audit -p @rootweave/cve-package-advisories dependency-range-audit ...)'
+        : `--cve-records: @rootweave/cve-package-advisories could not be loaded (${error instanceof Error ? error.message : String(error)})`)
+      return 2
+    }
+    // Checked once (and its data loaded) before the audit: a broken package must not silently give OSV-only results.
+    try {
+      if (typeof cpa.advisoriesFor !== 'function') throw new Error('it has no advisoriesFor()')
+      cpa.advisoriesFor('npm', '')
+      const info = cpa.dataInfo?.()
+      if (info?.built != null) cveRecordsBuilt = info.built
+    } catch (error) {
+      console.error(`--cve-records: @rootweave/cve-package-advisories cannot be used (${error instanceof Error ? error.message : String(error)})`)
       return 2
     }
     sources = withExtraAdvisories(sources, (ecosystem, name) => cpa.advisoriesFor(ecosystem, name) as OsvRecord[])
@@ -397,7 +411,10 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   report.unreadable = unreadableFiles
   if (sarif) console.log(JSON.stringify(toSarif(report), null, 2))
   else if (json) console.log(JSON.stringify(report, null, 2))
-  else printText(report, console.log, skipDev ? declared.length - audited.length + skipped.filter((d) => isDev(d.section)).length : 0)
+  else {
+    printText(report, console.log, skipDev ? declared.length - audited.length + skipped.filter((d) => isDev(d.section)).length : 0)
+    if (cveRecordsBuilt !== undefined) console.log(`CVE records of @rootweave/cve-package-advisories: data built ${cveRecordsBuilt.slice(0, 10)}.`)
+  }
   if (fix) {
     for (const [file, content] of contents) {
       const result = applyFixes(content, file, report.findings)

@@ -218,7 +218,11 @@ CVE records whose CNA names the affected package, for CVEs that OSV does not
 have yet (most CVEs published in recent months, measured on 2026-12-25). It
 is an optional package (its first npm release is pending approval; this option
 ships with dependency-range-audit 0.7.0); install it next to this one, or with npx:
-`npx -p @rootweave/dependency-range-audit -p @rootweave/cve-package-advisories dependency-range-audit --cve-records`.
+`npx -p @rootweave/dependency-range-audit@0.7.0 -p @rootweave/cve-package-advisories dependency-range-audit --cve-records`
+(the package must be installed next to this one; a global install of one and
+not the other does not work). The report says when the records were built.
+To leave one out with `--ignore`, use its CVE id: a `CVEPKG-` id disappears
+once OSV has the CVE.
 For a package.json with `"n8n": "^1.0.0"` (2026-12-26 data), OSV alone gives
 153 vulnerabilities, with `--cve-records` 242.
 `--cache DIR` keeps the registry version lists and OSV advisories it fetched
