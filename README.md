@@ -221,7 +221,8 @@ is an optional package (from dependency-range-audit 0.7.0 on); install it next
 to this one, or with npx:
 `npx -p @rootweave/dependency-range-audit@0.7.0 -p @rootweave/cve-package-advisories dependency-range-audit --cve-records`
 (the package must be installed next to this one; a global install of one and
-not the other does not work). The report says when the records were built.
+not the other does not work). It uses that package's default records (from CVE
+records, not its opt-in NVD source). The report says when the records were built.
 To leave one out with `--ignore`, use its CVE id: a `CVEPKG-` id disappears
 once OSV has the CVE.
 For a package.json with `"n8n": "^1.0.0"` (2026-12-26 data), OSV alone gives
