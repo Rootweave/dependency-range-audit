@@ -2,7 +2,7 @@
 
 Find the known-vulnerable versions that the dependency ranges in your
 manifests still admit, and the smallest lower bounds that exclude them.
-Version 0.6 supports PyPI, npm, crates.io, Packagist, RubyGems, NuGet, Go
+Version 0.7 supports PyPI, npm, crates.io, Packagist, RubyGems, NuGet, Go
 modules and Hex;
 the JSON output and the rewrite rules may still change in 0.x.
 
@@ -215,9 +215,10 @@ aliases (repeatable, or comma-separated).
 `--cve-records` also uses the advisories of
 [`@rootweave/cve-package-advisories`](https://github.com/Rootweave/cve-package-advisories):
 CVE records whose CNA names the affected package, for CVEs that OSV does not
-have yet (most CVEs published in recent months, measured on 2026-12-25). It
-is an optional package (its first npm release is pending approval; this option
-ships with dependency-range-audit 0.7.0); install it next to this one, or with npx:
+have yet (65 to 91% of the CVEs naming a registry package that were
+published from September to December 2026, measured on 2026-12-25). It
+is an optional package (from dependency-range-audit 0.7.0 on); install it next
+to this one, or with npx:
 `npx -p @rootweave/dependency-range-audit@0.7.0 -p @rootweave/cve-package-advisories dependency-range-audit --cve-records`
 (the package must be installed next to this one; a global install of one and
 not the other does not work). The report says when the records were built.
@@ -293,14 +294,14 @@ In a CI job, pin the version you have reviewed, and decide whether a finding
 should fail the job (exit status 1) or only be reported:
 
 ```yaml
-- run: npx --yes @rootweave/dependency-range-audit@0.6.0 --json > range-audit.json || [ $? -eq 1 ]
+- run: npx --yes @rootweave/dependency-range-audit@0.7.0 --json > range-audit.json || [ $? -eq 1 ]
 ```
 
 With `--sarif` the result is SARIF 2.1.0, which GitHub code scanning shows
 as annotations on the manifest lines:
 
 ```yaml
-- run: npx --yes @rootweave/dependency-range-audit@0.6.0 --sarif > range-audit.sarif || [ $? -eq 1 ]
+- run: npx --yes @rootweave/dependency-range-audit@0.7.0 --sarif > range-audit.sarif || [ $? -eq 1 ]
 - uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: range-audit.sarif
@@ -313,7 +314,7 @@ can share answers between the runs with `--cache`:
 ```yaml
 - run: |
     for p in packages/*; do
-      npx --yes @rootweave/dependency-range-audit@0.6.0 --cache .range-audit-cache --sarif "$p" > "$(basename "$p").sarif" || [ $? -eq 1 ]
+      npx --yes @rootweave/dependency-range-audit@0.7.0 --cache .range-audit-cache --sarif "$p" > "$(basename "$p").sarif" || [ $? -eq 1 ]
     done
 ```
 
