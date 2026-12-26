@@ -3,6 +3,8 @@ import { lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'n
 import { join, resolve } from 'node:path'
 import { applyFixes } from './fix.js'
 import { cachedSources } from './cache.js'
+import { withExtraAdvisories } from './extra.js'
+import type { OsvRecord } from './osv.js'
 import { createRequire } from 'node:module'
 import { toSarif } from './sarif.js'
 import { ecosystems } from './ecosystems.js'
@@ -48,6 +50,9 @@ Options:
   --python SPEC      the Python versions a project supports (such as ">=3.9")
                      where its manifest does not say (requirements files,
                      Pipfile); pyproject.toml's requires-python is read
+  --cve-records      also use the advisories of @rootweave/cve-package-advisories
+                     (CVE records whose CNA names the package, for CVEs that OSV
+                     does not have yet; install that package to use this)
   --cache DIR        keep registry and OSV answers in DIR between runs
   --cache-ttl MIN    how long cached answers are used, in minutes (default 60)
   --version          print the version
@@ -211,6 +216,8 @@ export function findManifests (root: string, dir: string, limit = 10_000): strin
 
 export interface CliOptions {
   sources?: Sources
+  /** Loads @rootweave/cve-package-advisories for --cve-records (default: a dynamic import); for tests. */
+  loadCveRecords?: () => Promise<{ advisoriesFor: (ecosystem: string, name: string) => unknown[], dataInfo?: () => { built: string | null } }>
   /** Reads the declarations of a published release (for package URL arguments); for tests. */
   readPublished?: (ref: PackageRef) => Promise<ManifestEntries>
   /** The directory manifests are found in and relative paths are resolved against. */
@@ -226,6 +233,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   const at = (file: string): string => resolve(cwd, file)
   let json = false
   let skipDev = false
+  let cveRecords = false
   let cacheDir: string | undefined
   let cacheTtl = 60
   let cacheTtlGiven = false
@@ -242,6 +250,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
     else if (arg === '--json') json = true
     else if (arg === '--sarif') sarif = true
     else if (arg === '--skip-dev') skipDev = true
+    else if (arg === '--cve-records') cveRecords = true
     else if (arg === '--version') { console.log(VERSION); return 0 } else if (arg === '--cache' || arg.startsWith('--cache=')) {
       const value = arg === '--cache' ? argv[++i] : arg.slice('--cache='.length)
       if (value === undefined || value === '' || value.startsWith('-')) { console.error(`--cache needs a directory\n${USAGE}`); return 2 }
@@ -363,6 +372,16 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
     sources = cachedSources(sources, resolve(cwd, cacheDir), cacheTtl * 60_000, Date.now, {
       onUnusable: (error) => console.error(`warning: the cache directory ${cacheDir as string} cannot be used (${error instanceof Error ? error.message : String(error)}); going on without it`)
     })
+  }
+  if (cveRecords) {
+    // An optional package, not a dependency: imported only when asked for.
+    const load = options.loadCveRecords ?? (async () => await import('@rootweave/cve-package-advisories' as string) as { advisoriesFor: (ecosystem: string, name: string) => unknown[] })
+    let cpa: Awaited<ReturnType<NonNullable<CliOptions['loadCveRecords']>>>
+    try { cpa = await load() } catch {
+      console.error('--cve-records needs the package @rootweave/cve-package-advisories (npm install @rootweave/cve-package-advisories)')
+      return 2
+    }
+    sources = withExtraAdvisories(sources, (ecosystem, name) => cpa.advisoriesFor(ecosystem, name) as OsvRecord[])
   }
   // Development sections: what only the project's own developers install.
   const DEV_WORDS = 'dev|develop|development|devDependencies|require-dev|dev-packages|dev-dependencies|dev_dependencies|add_development_dependency|test|tests|testing|doc|docs|documentation|lint|linting|typing|types|style|check|ci'

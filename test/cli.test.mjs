@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { runCli } from '../dist/index.js'
+import { runCli, withExtraAdvisories } from '../dist/index.js'
 
 // Offline sources: versions 1.0.0 to 3.0.0 for every package; versions below 2.0.0 are vulnerable.
 const versions = ['1.0.0', '1.5.0', '2.0.0', '2.1.0', '3.0.0'].map((version) => ({ version }))
@@ -281,4 +281,26 @@ test('review 15: no arguments find what "." finds in the directory; --version; -
   assert.equal((await run({ 'requirements.txt': 'pkg>=2.0\n' }, ['--json', '--sarif'])).code, 2)
   const dev = await run({ 'package.json': '{"dependencies": {"a": "^2.0.0"}, "devDependencies": {"b": "^2.0.0", "c": "^2.0.0"}}' }, ['--skip-dev'])
   assert.match(dev.out, /1 range audited, .* 2 development declarations left out \(--skip-dev\)/)
+})
+
+test('--cve-records: advisories from @rootweave/cve-package-advisories added per package', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'dra-cpa-'))
+  writeFileSync(join(cwd, 'package.json'), '{"dependencies": {"clean": "^2.0.0"}}')
+  const live = ['2.0.0', '2.1.0', '2.2.0'].map((version) => ({ version }))
+  const src = { versions: async () => live, advisories: async () => [] }
+  const extra = { id: 'CVEPKG-2026-1', aliases: ['CVE-2026-1'], affected: [{ package: { ecosystem: 'npm', name: 'clean' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '2.1.0' }] }] }] }
+  const cpa = { advisoriesFor: (e, n) => (e === 'npm' && n === 'clean' ? [extra] : []) }
+  const run = async (argv, load) => { const out = []; const err = []; const code = await runCli(argv, { sources: src, cwd, out: (l) => out.push(l), err: (l) => err.push(l), loadCveRecords: load }); return { code, out: out.join('\n'), err: err.join('\n') } }
+  const without = await run(['package.json'], async () => cpa)
+  assert.equal(without.code, 0)
+  const withIt = await run(['package.json', '--cve-records'], async () => cpa)
+  assert.equal(withIt.code, 1)
+  assert.match(withIt.out, /CVEPKG-2026-1/)
+  assert.match(withIt.out, /suggested: "clean": "\^2\.1\.0"/)
+  const missing = await run(['package.json', '--cve-records'], async () => { throw new Error('Cannot find package') })
+  assert.equal(missing.code, 2)
+  assert.match(missing.err, /npm install @rootweave\/cve-package-advisories/)
+  // The same record from OSV is not added twice.
+  const both = withExtraAdvisories({ versions: src.versions, advisories: async () => [extra] }, () => [extra])
+  assert.equal((await both.advisories('npm', 'clean')).length, 1)
 })
