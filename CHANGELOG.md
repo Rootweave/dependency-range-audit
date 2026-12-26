@@ -5,6 +5,8 @@
 - `--cve-records`: advisories from the optional package
   `@rootweave/cve-package-advisories` added to OSV's, per package (also
   `withExtraAdvisories` in the API).
+- A pin on a withdrawn vulnerable version names the next safe published
+  version (`nextSafeOutside`).
 
 ## 0.6.0 (2026-12-25)
 

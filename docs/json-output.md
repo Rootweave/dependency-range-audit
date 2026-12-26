@@ -32,7 +32,8 @@ CHANGELOG). The TypeScript types `Report`, `Finding`, `RangeAudit`, `Declared`,
   - `platformRequirement`, `platformsDropped`: what the suggested release needs of Python, Node.js, Rust or PHP, and
     the versions the project supports that no admitted release from there on supports (a list of versions, such as
     `["3.8", "3.9"]` or `["1.65", "1.66"]`).
-  - `nextSafeOutside`: for `no-safe-version`, the next safe release outside the range.
+  - `nextSafeOutside`: for `no-safe-version`, the next safe release outside the range; for `no-versions` with
+    `withdrawnVulnerable` versions (a pin on a withdrawn one), the next safe release above them.
   - `seriesFloors`: `[{ "series", "floor", "rewritten", "platformRequirement", "platformsDropped",
     "stillVulnerable", "stillWithdrawn" }]`, lower bounds that make an older release series safe.
   - `perAlternative`: for ranges with alternatives, each alternative raised to its own safe lower bound.

@@ -131,7 +131,9 @@ function printText (report: Report, out: (line: string) => void, leftOut = 0): v
     if (a.status === 'no-versions') {
       console.log(a.published === 0
         ? '  the registry has no versions of this package (a virtual, private or removed package?)'
-        : a.withdrawnVulnerable.length > 0 ? '  admits only versions the registry has withdrawn' : '  admits no published version')
+        : a.withdrawnVulnerable.length > 0
+          ? `  admits only versions the registry has withdrawn${a.nextSafeOutside !== null ? `; the next safe version is ${a.nextSafeOutside}${python(a.platformRequirement, [], d.ecosystem)}` : ''}`
+          : '  admits no published version')
       withdrawn()
       continue
     }

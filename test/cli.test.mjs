@@ -218,7 +218,7 @@ test('review 13: a pin on a removed vulnerable version sets exit status 1', asyn
   writeFileSync(join(cwd, 'package.json'), '{"dependencies": {"event-stream": "3.3.6"}}')
   const out = []
   assert.equal(await runCli(['package.json'], { sources: src, cwd, out: (l) => out.push(l), err: () => {} }), 1)
-  assert.match(out.join('\n'), /admits only versions the registry has withdrawn\n/)
+  assert.match(out.join('\n'), /admits only versions the registry has withdrawn; the next safe version is 4\.0\.0\n/)
   assert.match(out.join('\n'), /1 declaration admits only withdrawn vulnerable versions,/)
   assert.match(out.join('\n'), /it admitted 1 known-vulnerable version the registry has since withdrawn \(removed 3\.3\.6; GHSA-x\)/)
 })

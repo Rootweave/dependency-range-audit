@@ -82,7 +82,8 @@ export interface RangeAudit {
   platformsDropped: string[]
   /**
    * For 'no-safe-version': the smallest published, non-vulnerable, non-pre-release version above the newest
-   * vulnerable admitted one (outside the range), or null if there is none.
+   * vulnerable admitted one (outside the range), or null if there is none. For 'no-versions' with withdrawn
+   * vulnerable versions (a pin on one): the same above the newest withdrawn one.
    */
   nextSafeOutside: string | null
   /** Advisories whose ranges could not be evaluated for some admitted version (their versions do not parse). */
@@ -232,7 +233,18 @@ export function auditRange (eco: Ecosystem, name: string, range: string, publish
     perAlternative: null,
     distinct: distinctAdvisories([...new Set(vulnerable.flatMap((v) => v.advisories))], records)
   }
-  if (admitted.length === 0) return { ...result, status: 'no-versions' }
+  if (admitted.length === 0) {
+    // A pin on a withdrawn vulnerable version (debug 4.4.2): the next safe published version above it.
+    const newestWithdrawn = withdrawnVulnerable.map((v) => v.version).sort(eco.compare).at(-1)
+    const next = newestWithdrawn === undefined
+      ? undefined
+      : published
+        .filter((p) => p.yanked !== true && eco.isValid(p.version) && !eco.isPrerelease(p.version) && eco.compare(p.version, newestWithdrawn) > 0)
+        .map((p) => p.version)
+        .sort(eco.compare)
+        .find((v) => advisoriesOf(v).length === 0)
+    return { ...result, status: 'no-versions', nextSafeOutside: next ?? null, platformRequirement: platformOf(next) }
+  }
   if (vulnerable.length === 0) return result
   // Each alternative raised to its own floor (for range syntaxes with alternatives).
   const perAlternativeOf = (rewritten: string | null): string | null => {
