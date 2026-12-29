@@ -214,11 +214,13 @@ do not install. A section is recognized by its name only.
 aliases (repeatable, or comma-separated).
 `--cve-records` also uses the advisories of
 [`@rootweave/cve-package-advisories`](https://github.com/Rootweave/cve-package-advisories):
-CVE records whose CNA names the affected package, for CVEs that OSV has no
-package entry for (OSV usually lists them with Git commit ranges only, which a
-lookup by package and version does not match; 65 to 91% of the CVEs naming a
-registry package that were published from September to December 2026,
-measured on 2026-12-25). It
+CVE records whose CNA (or the linked GitHub repository advisory) names the
+affected package, and maintainers' GitHub repository advisories without a CVE
+(from cve-package-advisories 0.2.0), for vulnerabilities that OSV has no
+package entry for (OSV usually lists such CVEs with Git commit ranges only,
+which a lookup by package and version does not match; 65 to 91% of the CVEs
+naming a registry package that were published from September to December
+2026, measured on 2026-12-25). It
 is an optional package (from dependency-range-audit 0.7.0 on); install it next
 to this one, or with npx:
 `npx -p @rootweave/dependency-range-audit@0.7.0 -p @rootweave/cve-package-advisories dependency-range-audit --cve-records`

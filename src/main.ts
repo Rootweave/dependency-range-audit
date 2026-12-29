@@ -52,8 +52,8 @@ Options:
                      Pipfile); pyproject.toml's requires-python is read
   --cve-records      also use the advisories of the package
                      @rootweave/cve-package-advisories (install it to use this):
-                     CVE records whose CNA names the package, for CVEs that OSV
-                     has no package entry for
+                     CVE records and GitHub repository advisories that name the
+                     package, where OSV has no package entry
   --cache DIR        keep registry and OSV answers in DIR between runs
   --cache-ttl MIN    how long cached answers are used, in minutes (default 60)
   --version          print the version
@@ -414,7 +414,7 @@ export async function runCli (argv: string[], options: CliOptions = {}): Promise
   else if (json) console.log(JSON.stringify(report, null, 2))
   else {
     printText(report, console.log, skipDev ? declared.length - audited.length + skipped.filter((d) => isDev(d.section)).length : 0)
-    if (cveRecordsBuilt !== undefined) console.log(`CVE records of @rootweave/cve-package-advisories: data built ${cveRecordsBuilt.slice(0, 10)}.`)
+    if (cveRecordsBuilt !== undefined) console.log(`Records of @rootweave/cve-package-advisories: data built ${cveRecordsBuilt.slice(0, 10)}.`)
   }
   if (fix) {
     for (const [file, content] of contents) {
