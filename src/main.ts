@@ -50,9 +50,10 @@ Options:
   --python SPEC      the Python versions a project supports (such as ">=3.9")
                      where its manifest does not say (requirements files,
                      Pipfile); pyproject.toml's requires-python is read
-  --cve-records      also use the advisories of @rootweave/cve-package-advisories
-                     (CVE records whose CNA names the package, for CVEs that OSV
-                     has no package entry for; install that package to use this)
+  --cve-records      also use the advisories of the package
+                     @rootweave/cve-package-advisories (install it to use this):
+                     CVE records whose CNA names the package, for CVEs that OSV
+                     has no package entry for
   --cache DIR        keep registry and OSV answers in DIR between runs
   --cache-ttl MIN    how long cached answers are used, in minutes (default 60)
   --version          print the version

@@ -7,3 +7,7 @@ updates:
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 3
+    ignore:
+      # The types match the lowest supported Node (engines: >=22), so newer Node APIs are not used by mistake.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
