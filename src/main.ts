@@ -52,7 +52,7 @@ Options:
                      Pipfile); pyproject.toml's requires-python is read
   --cve-records      also use the advisories of @rootweave/cve-package-advisories
                      (CVE records whose CNA names the package, for CVEs that OSV
-                     does not have yet; install that package to use this)
+                     has no package entry for; install that package to use this)
   --cache DIR        keep registry and OSV answers in DIR between runs
   --cache-ttl MIN    how long cached answers are used, in minutes (default 60)
   --version          print the version

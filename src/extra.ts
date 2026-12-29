@@ -1,5 +1,5 @@
 // Advisories from another OSV-format source added to the OSV API's, per package: for example the records of
-// @rootweave/cve-package-advisories (CVE records whose CNA names the package, for CVEs OSV does not have yet).
+// @rootweave/cve-package-advisories (CVE records whose CNA names the package, for CVEs OSV has no package entry for).
 // An extra record whose id or any alias is the id or an alias of a record OSV returned is left out: OSV has the
 // vulnerability (a stale copy of the extra source must not widen OSV's ranges).
 import type { OsvRecord } from './osv.js'
