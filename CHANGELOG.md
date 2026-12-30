@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1 (2026-12-30)
+
+- Wording only: `--help`, the text report and the README describe what
+  `@rootweave/cve-package-advisories` 0.2.0 contains (CVE records and GitHub
+  repository advisories that name the package, where OSV has no package
+  entry). No change in behavior.
+
 ## 0.7.0 (2026-12-26)
 
 - `--cve-records`: advisories from the optional package

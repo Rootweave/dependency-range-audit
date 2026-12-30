@@ -223,7 +223,7 @@ naming a registry package that were published from September to December
 2026, measured on 2026-12-25). It
 is an optional package (from dependency-range-audit 0.7.0 on); install it next
 to this one, or with npx:
-`npx -p @rootweave/dependency-range-audit@0.7.0 -p @rootweave/cve-package-advisories dependency-range-audit --cve-records`
+`npx -p @rootweave/dependency-range-audit@0.7.1 -p @rootweave/cve-package-advisories dependency-range-audit --cve-records`
 (the package must be installed next to this one; a global install of one and
 not the other does not work). It uses that package's default records (from CVE
 records, not its opt-in NVD source). The report says when the records were built.
@@ -299,14 +299,14 @@ In a CI job, pin the version you have reviewed, and decide whether a finding
 should fail the job (exit status 1) or only be reported:
 
 ```yaml
-- run: npx --yes @rootweave/dependency-range-audit@0.7.0 --json > range-audit.json || [ $? -eq 1 ]
+- run: npx --yes @rootweave/dependency-range-audit@0.7.1 --json > range-audit.json || [ $? -eq 1 ]
 ```
 
 With `--sarif` the result is SARIF 2.1.0, which GitHub code scanning shows
 as annotations on the manifest lines:
 
 ```yaml
-- run: npx --yes @rootweave/dependency-range-audit@0.7.0 --sarif > range-audit.sarif || [ $? -eq 1 ]
+- run: npx --yes @rootweave/dependency-range-audit@0.7.1 --sarif > range-audit.sarif || [ $? -eq 1 ]
 - uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: range-audit.sarif
@@ -319,7 +319,7 @@ can share answers between the runs with `--cache`:
 ```yaml
 - run: |
     for p in packages/*; do
-      npx --yes @rootweave/dependency-range-audit@0.7.0 --cache .range-audit-cache --sarif "$p" > "$(basename "$p").sarif" || [ $? -eq 1 ]
+      npx --yes @rootweave/dependency-range-audit@0.7.1 --cache .range-audit-cache --sarif "$p" > "$(basename "$p").sarif" || [ $? -eq 1 ]
     done
 ```
 
